@@ -1,3 +1,13 @@
+## [0.2.65] - 2026-11-28
+
+### 📚 Documentation
+
+- Ship the theatre generator skill
+- Theatre generator wording from review
+
+### 🧪 Testing
+
+- *(timer)* A theatre written from the generator's template loads by name
 ## [0.2.64] - 2026-11-28
 
 ### 📚 Documentation
