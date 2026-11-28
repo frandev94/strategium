@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import extension, { keyOf, parseTiers, readTranscript, ROSTER, whereFrom } from "./index";
+import extension, { defaultSkillRoots, keyOf, parseTiers, readTranscript, ROSTER, whereFrom } from "./index";
 import { allocateName, NAMED_AGENTS, type NameEntry } from "./names";
 import { runOutcomes } from "./roster";
 import { cockpitView } from "./cockpit";
@@ -580,6 +580,81 @@ describe("the /strategium command", () => {
 				delete process.env.PI_CODING_AGENT_DIR;
 				cwd.mockRestore();
 			}
+		});
+
+		describe("ancestors, repo root, home and the SKILL.md reader (N6-N10)", () => {
+			const skill = (base: string, name: string, front = `name: theatre-${name}\ndescription: x`) => {
+				mkdirSync(join(base, name.startsWith("theatre-") ? name : `theatre-${name}`), { recursive: true });
+				writeFileSync(join(base, name.startsWith("theatre-") ? name : `theatre-${name}`, "SKILL.md"), `---\n${front}\n---\n`);
+			};
+			const tree = () => {
+				const root = mkdtempSync(join(tmpdir(), "st-tree-"));
+				dirs.push(root);
+				return root;
+			};
+			const begin = async (roots: ReturnType<typeof defaultSkillRoots>, theatre: string) => {
+				const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+				return call({ action: "begin", key: "K-1", theatre });
+			};
+
+			test("ancestor roots come closest first, so a wrong name only in a farther one does not matter (N6)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "repo", "a", "b"), { recursive: true });
+				mkdirSync(join(root, "repo", ".git"));
+				skill(join(root, "repo", "a", ".omp", "skills"), "x");
+				skill(join(root, "repo", ".omp", "skills"), "x", "name: wrong\ndescription: x");
+				const roots = defaultSkillRoots(join(root, "repo", "a", "b"), join(root, "home"), join(root, "agent"));
+				expect(await begin(roots, "x")).toContain("skill://theatre-x");
+			});
+
+			test("the walk stops at the repo root: a theatre above it is not found (N7)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "top", "repo", "sub"), { recursive: true });
+				mkdirSync(join(root, "top", "repo", ".git"));
+				skill(join(root, "top", ".omp", "skills"), "up");
+				const roots = defaultSkillRoots(join(root, "top", "repo", "sub"), join(root, "home"), join(root, "agent"));
+				expect(roots.user).not.toContain(join(root, "top", ".omp", "skills"));
+				expect(await begin(roots, "up")).toContain("ERROR unknown theatre up");
+			});
+
+			test("home is never a project root, but the cwd under it is (N10)", async () => {
+				const root = tree();
+				const home = join(root, "home");
+				mkdirSync(join(home, "p"), { recursive: true });
+				skill(join(home, ".omp", "skills"), "h");
+				skill(join(home, "p", ".omp", "skills"), "p");
+				const roots = defaultSkillRoots(join(home, "p"), home, join(root, "agent"));
+				expect(roots.user).not.toContain(join(home, ".omp", "skills"));
+				expect(await begin(roots, "h")).toContain("ERROR unknown theatre h");
+				expect(await begin(roots, "p")).toContain("skill://theatre-p");
+			});
+
+			test.skipIf(process.platform !== "win32")("home compares without case on Windows (N8)", () => {
+				const root = tree();
+				const roots = defaultSkillRoots(join(root, "HOME"), join(root, "home"), join(root, "agent"));
+				expect(roots.user).not.toContain(join(root, "HOME", ".omp", "skills"));
+			});
+
+			test("a folder named SKILL.md is missing, not a crash (N9)", async () => {
+				const roots = skillRoots([], []);
+				mkdirSync(join(roots.user[0], "theatre-dir", "SKILL.md"), { recursive: true });
+				expect(await begin(roots, "dir")).toContain("ERROR unknown theatre dir");
+			});
+
+			test("a user theatre without a description is not a skill, as in omp (N9)", async () => {
+				const roots = skillRoots([], []);
+				skill(roots.user[0], "nodesc", "name: theatre-nodesc");
+				expect(await begin(roots, "nodesc")).toContain("ERROR unknown theatre nodesc");
+			});
+
+			test("a BOM, a quoted name and a trailing comment are read like omp does (N9, N10)", async () => {
+				const roots = skillRoots([], []);
+				mkdirSync(join(roots.user[0], "theatre-q"), { recursive: true });
+				writeFileSync(join(roots.user[0], "theatre-q", "SKILL.md"), '\uFEFF---\nname: "theatre-q"\ndescription: x\n---\n');
+				skill(roots.user[0], "c", "name: theatre-c # the name\ndescription: x");
+				expect(await begin(roots, "q")).toContain("skill://theatre-q");
+				expect(await begin(roots, "c")).toContain("skill://theatre-c");
+			});
 		});
 
 		test("none stays valid with no skill roots at all", async () => {
