@@ -13,7 +13,7 @@ export type DebriefInput = {
 	since?: string;
 	end: Date;
 	evs: Ev[]; // this key's events, every day file from since to end, sorted (load order)
-	squads: { id: string; tier?: string; state: "running" | "stopped" | "not built" }[];
+	squads: { id: string; tier?: string; key?: string; state: "running" | "stopped" | "not built" }[]; // key: the squad's ticket, shown only when it differs from the run's
 	notes: Record<string, { failed?: true; veteran?: true }>;
 	reported?: Reported;
 	agents?: AgentCost[]; // every agent of the run with the usage its live file carried; ids and roles are untrusted
@@ -168,7 +168,7 @@ export function debrief(input: DebriefInput): { markdown: string; summary: strin
 		const built = runs("battle-brother", s.id);
 		const last = input.notes[s.id]?.failed ? "failed" : built ? "ok" : "—";
 		const tier = tiersOf(s.id, s.tier);
-		return [cell(s.id), tier ? cell(tier) : "—", String(built), String(Math.max(0, built - 1)), String(runs("veteran", s.id)), last, s.state];
+		return [cell(s.key !== undefined && s.key !== input.key ? `${s.id} (key ${s.key})` : s.id), tier ? cell(tier) : "—", String(built), String(Math.max(0, built - 1)), String(runs("veteran", s.id)), last, s.state];
 	});
 	if (before.length) {
 		const built = before.filter(e => e.role === "battle-brother").length;

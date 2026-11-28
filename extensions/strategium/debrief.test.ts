@@ -307,6 +307,12 @@ describe("debrief markdown", () => {
 		expect(r.markdown).toContain("| B | standard | 0 | 0 | 0 |");
 	});
 
+	test("a squad of another ticket carries its key in the squad cell; the run's own key shows nothing", () => {
+		const r = debrief(input([start(0)], { squads: [{ id: "A", key: "K-2", state: "stopped" }, { id: "B", key: "K", state: "not built" }] }));
+		expect(r.markdown).toContain("| A (key K-2) | — | 0 | 0 | 0 | — | stopped |");
+		expect(r.markdown).toContain("| B | — | 0 | 0 | 0 | — | not built |");
+	});
+
 	test("builder spawns with no squad render as an (unmatched) row", () => {
 		const r = debrief(
 			input([start(0), spawn(1, "battle-brother"), spawn(2, "battle-brother"), spawn(3, "veteran"), spawn(4, "scout")], {

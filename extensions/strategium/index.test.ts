@@ -1456,6 +1456,45 @@ describe("the Captain's limits", () => {
 		expect(await s.call({ action: "slices", slices: [{ id: "S1", parallel: true, files: [] }] })).toBe("ERROR squad S1 lists no files");
 	});
 
+	describe("a squad may carry the key of a ticket this session holds", () => {
+		const sq = (id: string, key?: string) => ({ id, parallel: true, files: [`${id}.ts`], ...(key ? { key } : {}) });
+
+		test("a held key is kept, shown by slices and status; the run's own key and no key show nothing", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1" });
+			claim(s.dir, "K-2", "sess-0001");
+			expect(await s.call({ action: "slices", slices: [sq("S1", "K-2"), sq("S2", "K-1"), sq("S3")] })).toBe("SQUADS S1 (key K-2, parallel), S2 (parallel), S3 (parallel)");
+			const status = await s.call({ action: "status" });
+			expect(status).toContain("SQUAD S1 key K-2");
+			expect(status).not.toContain("SQUAD S2");
+			expect(status).not.toContain("SQUAD S3");
+		});
+
+		test("a key this session does not hold is refused before any effect", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1" });
+			claim(s.dir, "K-3", "sess-0002");
+			await s.call({ action: "slices", slices: [sq("S0")] });
+			for (const key of ["K-2", "K-3"])
+				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toBe(`ERROR squad S1 key ${key} is not held by this session: today only the run's key (K-1) or a key this session already claims`);
+			expect(await s.call({ action: "status" })).not.toContain("SQUAD ");
+			expect(await s.call({ action: "slices", slices: [sq("S0")] })).toBe("SQUADS S0 (parallel)");
+		});
+
+		test("a malformed key is refused like a KEY", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1" });
+			for (const key of [" K-2", "K-2\n", "x".repeat(65)])
+				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toStartWith("ERROR bad key on squad S1");
+		});
+
+		test("a squad may tag the run's own key even when it is not a valid KEY", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "  odd key " });
+			expect(await s.call({ action: "slices", slices: [sq("S1", "  odd key ")] })).toBe("SQUADS S1 (parallel)");
+		});
+	});
+
 	test.skipIf(process.platform === "linux")("overlap is found across case and separators", async () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });
@@ -1489,6 +1528,31 @@ describe("the Captain's limits", () => {
 			await s.call({ action: "repo", repo: s.dir });
 			return s;
 		};
+
+		const keyed = { ...a, key: "K-2" };
+
+		test("a stopped squad of another ticket keeps its key in status and the debrief", async () => {
+			const s = await start();
+			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "slices", slices: [keyed] });
+			launch(s, [brother("S1gDeviceSite", a.id)], ["S1gDeviceSite"]);
+			end(s, "S1gDeviceSite");
+			expect(await s.call({ action: "status" })).toContain("SQUAD S1g-device-site key K-2");
+			await s.call({ action: "end" });
+			const dir = join(s.dir, "debriefs");
+			expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("| S1g-device-site (key K-2) |");
+		});
+
+		test("re-declaring a stopped squad with another key warns and keeps the recorded one", async () => {
+			const s = await start();
+			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "slices", slices: [keyed] });
+			launch(s, [brother("S1gDeviceSite", a.id)], ["S1gDeviceSite"]);
+			end(s, "S1gDeviceSite");
+			const out = await s.call({ action: "slices", slices: [a] });
+			expect(out).toContain("WARN squad S1g-device-site is stopped and keeps its key K-2; the key of this declaration (the run's) is ignored");
+			expect(await s.call({ action: "status" })).toContain("SQUAD S1g-device-site key K-2");
+		});
 
 		test("a stopped squad still listed is a warning, while a running one is an error", async () => {
 			const s = await start();
