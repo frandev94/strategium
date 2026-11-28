@@ -1462,7 +1462,7 @@ describe("the Captain's limits", () => {
 		test("a held key is kept, shown by slices and status; the run's own key and no key show nothing", async () => {
 			const s = setup();
 			await s.call({ action: "begin", key: "K-1" });
-			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "hold", key: "K-2" });
 			expect(await s.call({ action: "slices", slices: [sq("S1", "K-2"), sq("S2", "K-1"), sq("S3")] })).toBe("SQUADS S1 (key K-2, parallel), S2 (parallel), S3 (parallel)");
 			const status = await s.call({ action: "status" });
 			expect(status).toContain("SQUAD S1 key K-2");
@@ -1470,13 +1470,13 @@ describe("the Captain's limits", () => {
 			expect(status).not.toContain("SQUAD S3");
 		});
 
-		test("a key this session does not hold is refused before any effect", async () => {
+		test("a key this run does not hold is refused (a raw claim is not a hold) before any effect", async () => {
 			const s = setup();
 			await s.call({ action: "begin", key: "K-1" });
 			claim(s.dir, "K-3", "sess-0002");
 			await s.call({ action: "slices", slices: [sq("S0")] });
 			for (const key of ["K-2", "K-3"])
-				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toBe(`ERROR squad S1 key ${key} is not held by this session: today only the run's key (K-1) or a key this session already claims`);
+				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toBe(`ERROR squad S1 key ${key} is not held by this run: call strategium hold with key ${key} first`);
 			expect(await s.call({ action: "status" })).not.toContain("SQUAD ");
 			expect(await s.call({ action: "slices", slices: [sq("S0")] })).toBe("SQUADS S0 (parallel)");
 		});
@@ -1533,7 +1533,7 @@ describe("the Captain's limits", () => {
 
 		test("a stopped squad of another ticket keeps its key in status and the debrief", async () => {
 			const s = await start();
-			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "hold", key: "K-2" });
 			await s.call({ action: "slices", slices: [keyed] });
 			launch(s, [brother("S1gDeviceSite", a.id)], ["S1gDeviceSite"]);
 			end(s, "S1gDeviceSite");
@@ -1545,7 +1545,7 @@ describe("the Captain's limits", () => {
 
 		test("re-declaring a stopped squad with another key warns and keeps the recorded one", async () => {
 			const s = await start();
-			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "hold", key: "K-2" });
 			await s.call({ action: "slices", slices: [keyed] });
 			launch(s, [brother("S1gDeviceSite", a.id)], ["S1gDeviceSite"]);
 			end(s, "S1gDeviceSite");
@@ -12131,5 +12131,321 @@ describe("vox silence", () => {
 		await s.command("--vox-silence K-1");
 		expect(runFile(s.dir).voxSilence).toBe(true);
 		expect(String(s.sent.at(-1))).toContain("Vox Silence is now on for it");
+	});
+});
+
+
+
+
+
+
+
+// One run holds several tickets (#181): a key other than the Captain's focus counts only while one of its squads' agents runs.
+const PINNED_EVENTS: string[] = ["09:00 start K-1 120","09:01 stop K-1","09:05 start K-1 120","09:06 stop K-1","09:07 start K-1 120","09:08 stop K-1 shutdown","09:09 start K-1 120","09:10 stop K-1"];
+describe("the clock follows the agents (#181)", () => {
+	type S = ReturnType<typeof setup>;
+	const T = (h: number, m: number, sec = 0, day = 16) => new Date(2026, 10, day, h, m, sec);
+	const dayEvents = (dir: string, day = 16) => load(join(dir, `2026-11-${day}.jsonl`)) as (Ev & { reason?: string })[];
+	const of = (dir: string, key: string, day = 16) => dayEvents(dir, day).filter(e => e.key === key && e.event !== "alert");
+	const runOf = (dir: string, sid = "sess-0001") => JSON.parse(readFileSync(join(dir, "runs", `${sid}.json`), "utf8"));
+	const sq = (id: string, key?: string) => ({ id, parallel: true, files: [`${id}.ts`], ...(key ? { key } : {}) });
+	// The host's two halves of a launch (the call's result with the id it allocated) and of an end (a message listing the finished jobs).
+	const launch = (s: S, squad: string, id: string) => {
+		const tasks = [{ agent: "battle-brother", name: id, isolated: true, task: `build squad ${squad}.` }];
+		const details = { progress: [{ index: 0, id, status: "running" }] };
+		for (const h of s.handlers.tool_result) h({ toolName: "task", input: { tasks }, details, isError: false }, s.ctx);
+	};
+	const finished = (s: S, ...ids: string[]) =>
+		s.handlers.context[0]({ type: "context", messages: ids.length ? [{ role: "custom", customType: "async-result", details: { jobs: ids.map((label, i) => ({ jobId: `j-${label}-${i}`, type: "task", status: "completed", label })) } }] : [] }, s.ctx);
+	// Moves the clock to h:m in steps under the 3-minute heartbeat gap, ticking at each, so a tool call never reads a lapsed beat.
+	const go = async (s: S, h: number, m: number) => {
+		const target = T(h, m).getTime();
+		for (let t = Date.now() + 120_000; t < target; t += 120_000) {
+			setSystemTime(t);
+			await s.sub("status");
+		}
+		setSystemTime(target);
+		await s.sub("status");
+	};
+	const at = async (s: S, h: number, m: number, sec = 0, day = 16) => {
+		setSystemTime(T(h, m, sec, day));
+		await s.sub("status");
+	};
+	// K-1 (booked 120) with K-2 held (booked 60) and squad S2 working for K-2, the session started at 9:00.
+	async function two(booked: number | undefined = 60, k1 = 120) {
+		const s = setup();
+		setSystemTime(T(9, 0));
+		await s.call({ action: "begin", key: "K-1", booked: k1 });
+		expect(await s.call({ action: "hold", key: "K-2", ...(booked ? { booked } : {}) })).toStartWith("HELD K-2");
+		await s.call({ action: "slices", slices: [sq("S2", "K-2")] });
+		await s.start();
+		return s;
+	}
+
+	test("hold claims per key and refuses like begin", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		expect(await s.call({ action: "hold", key: "K-2", booked: 60 })).toBe("HELD K-2 booked 60 min");
+		expect(readFileSync(lockPath(s.dir, "K-2"), "utf8")).toBe("sess-0001");
+		const other = setup("sess-0002", s.dir);
+		await other.call({ action: "begin", key: "K-9" });
+		expect(await other.call({ action: "hold", key: "K-2" })).toStartWith("ERROR K-2 is held by omp session ess-0001");
+		expect(await other.call({ action: "hold", key: "K-2", takeover: "sess-0001" })).toBe("HELD K-2 untimed");
+		expect(readFileSync(lockPath(s.dir, "K-2"), "utf8")).toBe("sess-0002");
+		expect(await s.call({ action: "hold", key: "K-1" })).toBe("ERROR K-1 is this run's own key");
+		expect(await s.call({ action: "hold", key: "K-3", booked: 30, via: { key: "P", reason: "parent booking" } })).toBe("HELD K-3 booked 30 min via P (parent booking)");
+		expect(await s.call({ action: "hold", key: "K-3" })).toBe("HELD K-3 booking kept");
+	});
+
+	test("a bad key or a lone via is refused before any claim or write", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		const before = readFileSync(join(s.dir, "runs", "sess-0001.json"), "utf8");
+		for (const key of ["K-2\n", " K-2", "x".repeat(65)]) expect(await s.call({ action: "hold", key })).toStartWith("ERROR bad key");
+		expect(await s.call({ action: "hold", key: "K-3", via: { key: "P", reason: "estimate" } })).toStartWith("ERROR via needs booked");
+		expect(existsSync(lockPath(s.dir, "K-3"))).toBe(false);
+		expect(readFileSync(join(s.dir, "runs", "sess-0001.json"), "utf8")).toBe(before);
+	});
+
+	test("slices accepts a squad key only after hold: a raw claim is not a hold", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1" });
+		claim(s.dir, "K-2", "sess-0001");
+		expect(await s.call({ action: "slices", slices: [sq("S1", "K-2")] })).toBe("ERROR squad S1 key K-2 is not held by this run: call strategium hold with key K-2 first");
+		await s.call({ action: "hold", key: "K-2" });
+		expect(await s.call({ action: "slices", slices: [sq("S1", "K-2")] })).toBe("SQUADS S1 (key K-2, parallel)");
+	});
+
+	test("a held key runs while its squad's agent runs and stops when the agent ends; the focus key is untouched", async () => {
+		const s = await two();
+		await go(s, 9, 10);
+		launch(s, "S2", "S2b");
+		await go(s, 9, 40);
+		finished(s, "S2b");
+		expect(of(s.dir, "K-2")).toEqual([
+			{ ts: nowIso(T(9, 10)), event: "start", key: "K-2", booked: 60 },
+			{ ts: nowIso(T(9, 40)), event: "stop", key: "K-2" },
+		] as Ev[]);
+		expect(of(s.dir, "K-1")).toEqual([{ ts: nowIso(T(9, 0)), event: "start", key: "K-1", booked: 120 }] as Ev[]);
+	});
+
+	test("the squad's key is read by squad id, not from the copy stored with the agent", async () => {
+		const s = await two();
+		await go(s, 9, 10);
+		launch(s, "S2", "S2b");
+		expect(openKeys(dayEvents(s.dir))).toContain("K-2");
+		// S2 is declared again without a key while its agent runs: the agent's stored copy still says K-2.
+		await s.call({ action: "slices", slices: [sq("S2")] });
+		await go(s, 9, 15);
+		finished(s);
+		expect(openKeys(dayEvents(s.dir))).toEqual(["K-1"]);
+		expect(of(s.dir, "K-2").at(-1)).toEqual({ ts: nowIso(T(9, 15)), event: "stop", key: "K-2" } as Ev);
+	});
+
+	test("a stopped run starts nothing on a spawn; start reopens the focus key and the keys whose agents run; idle stops every key at once", async () => {
+		const s = await two();
+		await go(s, 9, 5);
+		await s.call({ action: "stop" });
+		await go(s, 9, 6);
+		launch(s, "S2", "S2b");
+		expect(of(s.dir, "K-2")).toEqual([]);
+		await go(s, 9, 10);
+		await s.call({ action: "start" });
+		expect(openKeys(dayEvents(s.dir)).sort()).toEqual(["K-1", "K-2"]);
+		s.ctx.host.idle = true;
+		await at(s, 9, 10);
+		await at(s, 9, 12);
+		await at(s, 9, 14);
+		const idle = dayEvents(s.dir).filter(e => e.event === "stop" && e.reason === "idle");
+		expect(idle).toEqual([
+			{ ts: nowIso(T(9, 13)), event: "stop", key: "K-1", reason: "idle" },
+			{ ts: nowIso(T(9, 13)), event: "stop", key: "K-2", reason: "idle" },
+		] as (Ev & { reason?: string })[]);
+		expect(openKeys(dayEvents(s.dir))).toEqual([]);
+	});
+
+	test("switch to a held key moves the focus without ending the run, while builders run", async () => {
+		const s = await two();
+		await go(s, 9, 10);
+		launch(s, "S2", "S2b");
+		await go(s, 9, 20);
+		const out = await s.call({ action: "switch", key: "K-2" });
+		expect(out).toStartWith("FOCUS K-2\n");
+		expect(out).not.toContain("ENDED");
+		expect(runOf(s.dir)).toMatchObject({ key: "K-1", focus: "K-2", agents: { S2b: { id: "S2" } } });
+		expect(existsSync(join(s.dir, "debriefs"))).toBe(false);
+		expect(await s.call({ action: "status" })).toContain("FOCUS K-2");
+		// K-1 is no longer the focus and none of its squads runs: it stops. K-2 keeps running as the focus.
+		expect(openKeys(dayEvents(s.dir))).toEqual(["K-2"]);
+		expect(await s.call({ action: "switch", key: "K-2" })).toBe("ERROR K-2 is already this session's run");
+		await go(s, 9, 30);
+		expect(await s.call({ action: "switch", key: "K-1" })).toStartWith("FOCUS K-1\n");
+		expect(runOf(s.dir).focus).toBeUndefined();
+		expect(openKeys(dayEvents(s.dir)).sort()).toEqual(["K-1", "K-2"]);
+		expect(await s.call({ action: "switch", key: "K-1" })).toBe("ERROR K-1 is already this session's run");
+	});
+
+	test("overlapping keys alert on the split minutes: two 50 %, no 100 %", async () => {
+		const s = await two(60, 60);
+		launch(s, "S2", "S2b");
+		for (let m = 2; m <= 60; m += 2) await at(s, 9 + Math.floor(m / 60), m % 60);
+		const timer = s.calls.map(([m]) => (m as { content: string }).content).filter(c => c.startsWith("TIMER"));
+		expect(timer).toEqual(["TIMER 50% K-1 30/60 min", "TIMER 50% K-2 30/60 min"]);
+	});
+
+	describe("the claims follow the run's lifecycle", () => {
+		test("end stops every key and releases every claim", async () => {
+			const s = await two();
+			launch(s, "S2", "S2b");
+			await go(s, 9, 30);
+			expect(await s.call({ action: "end" })).toContain("ENDED K-1");
+			expect(openKeys(dayEvents(s.dir))).toEqual([]);
+			expect(of(s.dir, "K-2").at(-1)).toEqual({ ts: nowIso(T(9, 30)), event: "stop", key: "K-2" } as Ev);
+			for (const k of ["K-1", "K-2"]) expect(existsSync(lockPath(s.dir, k))).toBe(false);
+		});
+
+		const shutdown = (s: S) => s.handlers.session_shutdown[0]({}, s.ctx);
+
+		test("shutdown stops and releases every key; the reopened session takes them back and resumes the focus key", async () => {
+			const s = await two();
+			launch(s, "S2", "S2b");
+			await go(s, 9, 30);
+			await shutdown(s);
+			const stops = dayEvents(s.dir).filter(e => e.event === "stop");
+			expect(stops).toEqual([
+				{ ts: nowIso(T(9, 30)), event: "stop", key: "K-1", reason: "shutdown" },
+				{ ts: nowIso(T(9, 30)), event: "stop", key: "K-2", reason: "shutdown" },
+			] as (Ev & { reason?: string })[]);
+			for (const k of ["K-1", "K-2"]) expect(existsSync(lockPath(s.dir, k))).toBe(false);
+			await go(s, 9, 31);
+			await s.start();
+			for (const k of ["K-1", "K-2"]) expect(readFileSync(lockPath(s.dir, k), "utf8")).toBe("sess-0001");
+			// Agents do not survive the close: the focus key runs again, K-2 waits for its next agent.
+			expect(openKeys(dayEvents(s.dir))).toEqual(["K-1"]);
+			expect(await s.call({ action: "status" })).toContain("HOLD K-2");
+		});
+
+		test("a held key another session claimed meanwhile leaves the run, with a warning", async () => {
+			const s = await two();
+			await shutdown(s);
+			claim(s.dir, "K-2", "sess-0002");
+			s.notes.length = 0;
+			await s.start();
+			expect(await s.call({ action: "status" })).not.toContain("HOLD K-2");
+			expect(s.notes).toContain("K-2 is held by another session now; it left this run.");
+			expect(readFileSync(lockPath(s.dir, "K-2"), "utf8")).toBe("sess-0002");
+			expect(openKeys(dayEvents(s.dir))).toEqual(["K-1"]);
+		});
+
+		test("the plan-approve hand-off moves the held claims to the new session", async () => {
+			const s = setup("sess-A");
+			await go(s, 9, 0);
+			await s.call({ action: "begin", key: "K-1", booked: 120 });
+			await s.call({ action: "hold", key: "K-2", booked: 60 });
+			const notes: string[] = [];
+			const { sm, ctx } = shared("sess-A", s.dir, s.footer, notes);
+			await s.handlers.session_start[0]({}, ctx);
+			await s.handlers.plan_review_requested[0]({ sessionId: "sess-A" }, ctx);
+			await s.handlers.plan_review_resolved[0]({ sessionId: "sess-A", choice: "execute" }, ctx);
+			sm.sid = "sess-B";
+			await s.handlers.session_switch[0]({ reason: "new" }, ctx);
+			for (const k of ["K-1", "K-2"]) expect(readFileSync(lockPath(s.dir, k), "utf8")).toBe("sess-B");
+			expect(runOf(s.dir, "sess-B")).toMatchObject({ key: "K-1", held: { "K-2": { booked: 60 } } });
+		});
+
+		test("a begin that takes over a crashed run claims its held keys too", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1", booked: 120 });
+			await s.call({ action: "hold", key: "K-2", booked: 60 });
+			const next = setup("sess-0002", s.dir);
+			await next.call({ action: "begin", key: "K-1", booked: 120, takeover: "sess-0001" });
+			for (const k of ["K-1", "K-2"]) expect(readFileSync(lockPath(s.dir, k), "utf8")).toBe("sess-0002");
+			expect(await next.call({ action: "status" })).toContain("HOLD K-2");
+			expect(runOf(s.dir, "sess-0002").held).toEqual({ "K-2": { booked: 60 } });
+		});
+	});
+
+	test("the report splits the overlap of two keys opened through agents, and the SPLIT minutes add up to the wall time", async () => {
+		const s = await two();
+		await go(s, 9, 10);
+		launch(s, "S2", "S2b");
+		await go(s, 9, 40);
+		finished(s, "S2b");
+		await go(s, 10, 0);
+		await s.call({ action: "stop" });
+		const out = await s.call({ action: "report" });
+		expect(out).toContain("OVERLAP K-1+K-2 09:10-09:40 (30 min, 15 each)");
+		expect(out).toContain("SPLIT K-1 45 min");
+		expect(out).toContain("SPLIT K-2 15 min");
+	});
+
+	test("a held key's first start of a new day has no booking: it counts unbooked, says so, and hold with booked books it", async () => {
+		const s = await two();
+		launch(s, "S2", "S2b");
+		await go(s, 9, 30);
+		finished(s, "S2b");
+		await s.call({ action: "stop" });
+		setSystemTime(T(9, 0, 0, 17));
+		await s.call({ action: "begin", key: "K-1", booked: 100 });
+		s.notes.length = 0;
+		launch(s, "S2", "S2c");
+		expect(of(s.dir, "K-2", 17)).toEqual([{ ts: nowIso(T(9, 0, 0, 17)), event: "start", key: "K-2" }] as Ev[]);
+		expect(s.notes).toContain("K-2 has no booking today: call strategium hold key K-2 booked <min>.");
+		setSystemTime(T(9, 5, 0, 17));
+		expect(await s.call({ action: "hold", key: "K-2", booked: 30 })).toBe("HELD K-2 booked 30 min");
+		expect(of(s.dir, "K-2", 17).at(-1)).toEqual({ ts: nowIso(T(9, 5, 0, 17)), event: "start", key: "K-2", booked: 30 } as Ev);
+	});
+
+	test("a held key open at midnight stops at 00:00 yesterday and starts at 00:00 today", async () => {
+		const s = setup();
+		setSystemTime(T(23, 30));
+		await s.call({ action: "begin", key: "K-1" });
+		await s.call({ action: "hold", key: "K-2" });
+		await s.call({ action: "slices", slices: [sq("S2", "K-2")] });
+		await s.start();
+		launch(s, "S2", "S2b");
+		for (let m = 31; m < 60; m += 2) await at(s, 23, m);
+		await at(s, 0, 1, 0, 17);
+		const midnight = nowIso(T(0, 0, 0, 17));
+		for (const k of ["K-1", "K-2"]) {
+			expect(of(s.dir, k).at(-1)).toEqual({ ts: midnight, event: "stop", key: k } as Ev);
+			expect(of(s.dir, k, 17)).toEqual([{ ts: midnight, event: "start", key: k }] as Ev[]);
+		}
+	});
+
+	test("a run file's held and focus are cleaned when read", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		await s.call({ action: "hold", key: "K-2", booked: 60 });
+		const file = join(s.dir, "runs", "sess-0001.json");
+		const run = runOf(s.dir);
+		const held = JSON.parse('{"K-2":{"booked":60,"via":"x","extra":1},"K-3":{"booked":-5},"bad key\\n":{},"K-1":{}}');
+		writeFileSync(file, JSON.stringify({ ...run, held, focus: "K-9" }));
+		const out = await s.call({ action: "status" });
+		expect(out).toContain("\nHOLD K-2\nHOLD K-3\nARCHMAGOS");
+		expect(out).not.toContain("FOCUS");
+	});
+
+	test("a single-key run writes the day-file events it always did", async () => {
+		const s = setup();
+		setSystemTime(T(9, 0));
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		s.ctx.host.idle = true;
+		await s.start();
+		await at(s, 9, 1);
+		await at(s, 9, 4);
+		setSystemTime(T(9, 5));
+		await s.handlers.agent_start[0]({}, s.ctx);
+		setSystemTime(T(9, 6));
+		await s.call({ action: "stop" });
+		setSystemTime(T(9, 7));
+		await s.call({ action: "start" });
+		setSystemTime(T(9, 8));
+		await s.handlers.session_shutdown[0]({}, s.ctx);
+		setSystemTime(T(9, 9));
+		await s.start();
+		setSystemTime(T(9, 10));
+		await s.call({ action: "end" });
+		expect(dayEvents(s.dir).map(e => `${e.ts.slice(11, 16)} ${e.event} ${e.key}${e.booked ? ` ${e.booked}` : ""}${e.reason ? ` ${e.reason}` : ""}`)).toEqual(PINNED_EVENTS);
 	});
 });

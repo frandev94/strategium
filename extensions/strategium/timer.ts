@@ -217,7 +217,7 @@ export function viaOf(evs: Ev[], key: string): Via | undefined {
  * Keys booked through the same parent booking share it (plus the parent when it has its own booking today).
  * An estimate never pools. A key via a parent is pooled even alone, so alert identity never changes when a sibling joins.
  */
-export function poolOf(evs: Ev[], key: string, now: Date): { parent: string; keys: string[]; booked: number; el: number } | undefined {
+export function poolOf(evs: Ev[], key: string, now: Date, among: string[] = [key]): { parent: string; keys: string[]; booked: number; el: number } | undefined {
 	const via = viaOf(evs, key);
 	const through = (k: string, parent: string) => {
 		const v = viaOf(evs, k);
@@ -233,10 +233,14 @@ export function poolOf(evs: Ev[], key: string, now: Date): { parent: string; key
 	let booked: number | undefined;
 	for (const e of evs) if (e.event === "start" && e.booked !== undefined && keys.includes(e.key)) booked = e.booked;
 	if (booked === undefined) return undefined;
-	// Wall time: the union of the keys' spans (overlap counted once) plus each key's prior and adjustments.
+	// Wall time: the union of the keys' spans (overlap counted once, shared with the run's other open keys) plus each key's prior and adjustments.
 	const mine = evs.filter(e => keys.includes(e.key));
 	let ms = 0;
-	for (const s of stretches(mine.filter(isSpan), now)) ms += s.end - s.start;
+	for (const s of stretches(evs.filter(e => isSpan(e) && (keys.includes(e.key) || among.includes(e.key))), now)) {
+		const dur = s.end - s.start;
+		const own = s.keys.filter(k => keys.includes(k)).length;
+		ms += own === s.keys.length ? dur : (dur * own) / s.keys.length;
+	}
 	for (const e of mine) if (e.event === "start" || e.event === "adjust") ms += (e.prior ?? 0) * 60_000;
 	const el = Math.max(0, ms / 60_000);
 	return { parent, keys, booked, el };
@@ -304,13 +308,21 @@ export function splitMin(evs: Ev[], now: Date): Map<string, number> {
 	return out;
 }
 
-/** Highest newly crossed threshold, or undefined. After a gap only the highest fires, once. */
-export function dueAlert(evs: Ev[], key: string, now: Date): number | undefined {
-	const pool = poolOf(evs, key, now);
+/** Minutes of `key` with its spans shared equally with the other keys of `among` open at the same time; one key is plain `elapsedMin`. */
+export function shareMin(evs: Ev[], key: string, now: Date, among: string[]): number {
+	if (among.length < 2) return elapsedMin(evs, key, now);
+	let total = 0;
+	for (const e of evs) if (e.key === key && (e.event === "start" || e.event === "adjust")) total += e.prior ?? 0;
+	return Math.max(0, total + (splitMin(evs.filter(e => among.includes(e.key)), now).get(key) ?? 0));
+}
+
+/** Highest newly crossed threshold, or undefined. After a gap only the highest fires, once. `among`: the run's keys, which share overlapping minutes. */
+export function dueAlert(evs: Ev[], key: string, now: Date, among: string[] = [key]): number | undefined {
+	const pool = poolOf(evs, key, now, among);
 	const id = pool?.parent ?? key;
 	const booked = pool ? pool.booked : bookedMin(evs, key);
 	if (!booked) return undefined;
-	const el = pool ? pool.el : elapsedMin(evs, key, now);
+	const el = pool ? pool.el : shareMin(evs, key, now, among);
 	let reached = 0;
 	for (const p of THRESHOLDS) if (el >= (booked * p) / 100) reached = p;
 	let alerted = 0;
