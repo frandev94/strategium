@@ -953,7 +953,7 @@ function cockpitLines(view: View, width: number, frame: number, pal: Palette, he
 		const ind = (b: Box) => b.lines.map((l, i) => (i === b.sel ? `${paint(pal.gold, "▸")} ${selected(l, width - 2)}` : `  ${l}`));
 		const si = view.chronicle.findIndex(e => e.id === sel);
 		const head = [
-			`${paint(pal.gold, "✠ STRATEGIUM")} · ${paint(pal.parchment, view.key)}${view.silence ? ` ${view.silence}` : ""}`,
+			`${paint(pal.gold, "✠ STRATEGIUM")} · ${view.silence ?? ""}${paint(pal.parchment, view.key)}`,
 			clockText(view.clock, pal, false),
 			...statusText(view.status, pal, frame),
 			...(view.seals.length ? [`${paint(pal.gold, "SEALS")} ${sealsText(view.seals, pal, view.ic)}`] : []),

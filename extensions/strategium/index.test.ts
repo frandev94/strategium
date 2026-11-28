@@ -11900,10 +11900,101 @@ describe("vox silence", () => {
 		expect(alarmLines()).toEqual(["theme|K-1: run ended"]);
 	});
 
-	test("the booking alerts and the clock are unchanged under it", async () => {
+	// Every alarm of a silenced run is silent; a plain run still gets each one. Setup resets the spy, so each scenario reads its own.
+	const sealTodo = (status: string) => [{ name: "Plan", tasks: [{ content: "[seal] Plan", status }] }];
+	const scenarios: Record<string, [(quietRun: boolean) => Promise<string[]>, string]> = {
+		"a seal granted": [
+			async v => {
+				const s = setup();
+				await s.call({ action: "begin", key: "K-1", vox_silence: v });
+				for (const st of ["in_progress", "completed"]) s.handlers.tool_result.forEach(h => h({ toolName: "todo", isError: false, details: { phases: sealTodo(st) } }, s.ctx));
+				return alarmLines();
+			},
+			"done|K-1: seal Plan granted",
+		],
+		"the idle pause": [
+			async v => {
+				const s = setup();
+				setSystemTime(new Date(2026, 10, 16, 9, 0));
+				await s.call({ action: "begin", key: "K-1", vox_silence: v });
+				s.ctx.host.idle = true;
+				await s.start();
+				for (const m of [2, 3]) {
+					setSystemTime(new Date(2026, 10, 16, 9, m));
+					await s.sub("status");
+				}
+				return alarmLines();
+			},
+			"idle|K-1: paused, idle 3 min",
+		],
+		"the 50 % booking alert": [
+			async v => {
+				const s = setup();
+				setSystemTime(new Date(2026, 10, 16, 9, 0));
+				await s.call({ action: "begin", key: "K-1", booked: 4, vox_silence: v });
+				setSystemTime(new Date(2026, 10, 16, 9, 2));
+				await s.start();
+				return alarmLines();
+			},
+			"50|K-1: 50% of the booking (2/4 min)",
+		],
+		"an open plan review": [
+			async v => {
+				const s = setup();
+				await s.call({ action: "begin", key: "K-1", vox_silence: v });
+				await s.handlers.plan_review_requested[0]({ sessionId: "sess-0001" }, s.ctx);
+				return alarmLines();
+			},
+			"attention|K-1: your plan review is waiting",
+		],
+	};
+	test.each(Object.keys(scenarios))("%s makes no alarm under it, and a plain run still gets it", async name => {
+		const [run, plain] = scenarios[name];
+		expect(await run(true)).toEqual([]);
+		expect(await run(false)).toEqual([plain]);
+	});
+
+	test("a silenced booking run keeps its clock and its 50 % timer message", async () => {
 		const s = setup();
-		await s.call({ action: "begin", key: "K-1", booked: 60, vox_silence: true });
-		await s.call({ action: "stop" });
-		expect(await s.call({ action: "status" })).toContain("K-1 0/60 min (0%) stopped");
+		setSystemTime(new Date(2026, 10, 16, 9, 0));
+		await s.call({ action: "begin", key: "K-1", booked: 4, vox_silence: true });
+		setSystemTime(new Date(2026, 10, 16, 9, 2));
+		await s.start();
+		expect(s.shown()).toContain("2/4 min (50%)");
+		expect(s.calls).toHaveLength(1);
+	});
+
+	test("switch carries the mark over, and a run begun with vox_silence false stays loud under a session setting on", async () => {
+		const s = await quiet(setup());
+		await s.call({ action: "switch", key: "K-2" });
+		expect(runFile(s.dir).voxSilence).toBe(true);
+		await s.call({ action: "begin", key: "K-2", vox_silence: false });
+		expect(runFile(s.dir).voxSilence).toBeUndefined();
+		await s.call({ action: "switch", key: "K-3" });
+		expect(runFile(s.dir).voxSilence).toBeUndefined();
+		expect(await s.call({ action: "status" })).not.toContain("VOX SILENCE");
+	});
+
+	test("the session setting and the run's mark move with an approved plan", async () => {
+		const s = await quiet(setup("sess-A"));
+		const notes: string[] = [];
+		const { sm, ctx } = shared("sess-A", s.dir, s.footer, notes);
+		await s.handlers.session_start[0]({}, ctx);
+		await s.handlers.plan_review_requested[0]({ sessionId: "sess-A" }, ctx);
+		await s.handlers.plan_review_resolved[0]({ sessionId: "sess-A", choice: "execute" }, ctx);
+		sm.sid = "sess-B";
+		await s.handlers.session_switch[0]({ reason: "new" }, ctx);
+		await s.commands["strategium-config"].handler("", ctx);
+		expect(notes.at(-1)).toContain("vox-silence: on (this session)");
+		expect(runFile(s.dir, "sess-B").voxSilence).toBe(true);
+	});
+
+	test("/strategium --vox-silence on the session's running key silences that run and says so", async () => {
+		const s = setup();
+		await s.command("K-1");
+		expect(runFile(s.dir).voxSilence).toBeUndefined();
+		await s.command("--vox-silence K-1");
+		expect(runFile(s.dir).voxSilence).toBe(true);
+		expect(String(s.sent.at(-1))).toContain("Vox Silence is now on for it");
 	});
 });
