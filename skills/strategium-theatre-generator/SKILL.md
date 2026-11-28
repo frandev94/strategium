@@ -19,7 +19,7 @@ Supported out of the box: **GitHub issues + GitHub PRs + GitHub issue fields** (
 ## Procedure
 
 1. **Interview** (one short `ask` form; prefill what memory, existing skills or config already say and ask only the rest):
-   - context name (`personal`, `work`, a client name) and when it applies (repo hosts, Jira site, key prefixes);
+   - context name, a lower-case slug (letters, digits and `-`: `personal`, `work`, a client name) and when it applies (repo hosts, Jira site, key prefixes);
    - tracker, code host and time systems; the tool used for each (`gh`, `acli`, Atlassian MCP, `glab`, API token, web only) and whether it is installed and logged in (check, never log in for the user);
    - board columns in order, and who moves a ticket (agent, integration, user only);
    - fields that matter (priority, estimate, story points, booked/spent, dates) and which are required;
@@ -80,7 +80,7 @@ The day's booking gives the booked minutes. Details come from the user's own set
 
 ## Theatre template
 
-Frontmatter is exactly this: `name` is `theatre-` plus the lower-case slug (letters, digits and `-`), and `description` is not empty, because the plugin refuses a theatre that lacks either.
+Frontmatter is exactly this: `name` is `theatre-` plus the lower-case slug (letters, digits and `-`), and `description` is not empty. The plugin refuses a theatre whose `description` is empty or missing, or whose `name` differs from the folder name (a missing `name` falls back to the folder name).
 
 ```markdown
 ---
@@ -112,5 +112,5 @@ Every item under `## Strategium` names the section of the theatre that answers i
 
 ## Loading a theatre
 
-- **In a run**: `/strategium <objective> <name>`, `theatre: <name>` in the prompt, or `STRATEGIUM_THEATRE=<name>` (`skill://theatre-<name>` and `theatre-<name>` also work). The plugin's own `strategium-<name>` wins when both exist; an unknown name is an `ERROR` listing where it looked.
+- **In a run**: `/strategium <objective> <name>`, `theatre: <name>` in the prompt, or `STRATEGIUM_THEATRE=<name>` (`theatre-<name>` also works as the value). The plugin's own `strategium-<name>` wins when both exist; an unknown name is an `ERROR` listing where it looked.
 - **In a plain session**: omp loads the skill by its `description` like any other user skill, so the agent follows it whenever the task touches those systems; `/skill:theatre-<name>` loads it by hand.
