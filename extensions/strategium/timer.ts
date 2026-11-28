@@ -189,18 +189,19 @@ export function bookedMin(evs: Ev[], key: string): number | undefined {
 	return undefined;
 }
 
-/** Untrusted input (tool call, day file): a one-line key of 1-64 characters and a known reason. */
+/** Untrusted input: a one-line key of 1-64 characters. */
+export const isKey = (key: unknown): key is string =>
+	typeof key === "string" &&
+	key.length >= 1 &&
+	key.length <= 64 &&
+	key === key.trim() &&
+	!/[\x00-\x1f\x7f\u0085\u200b-\u200f\u2028-\u202e\u2066-\u2069]/.test(key);
+
+/** Untrusted input (tool call, day file): a valid key and a known reason. */
 export function isVia(v: unknown): v is Via {
 	if (typeof v !== "object" || v === null) return false;
 	const { key, reason } = v as Record<string, unknown>;
-	return (
-		typeof key === "string" &&
-		key.length >= 1 &&
-		key.length <= 64 &&
-		key === key.trim() &&
-		!/[\x00-\x1f\x7f\u0085\u200b-\u200f\u2028-\u202e\u2066-\u2069]/.test(key) &&
-		(VIA_REASONS as readonly unknown[]).includes(reason)
-	);
+	return isKey(key) && (VIA_REASONS as readonly unknown[]).includes(reason);
 }
 
 /** The `via` of the start `bookedMin` reads, when it is valid. */

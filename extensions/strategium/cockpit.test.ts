@@ -218,6 +218,13 @@ describe("view", () => {
 		expect(t.indexOf("Build squad a")).toBeLessThan(t.indexOf("squad a forging"));
 	});
 
+	test("a squad shows its key only when it differs from the run's", () => {
+		const t = text({ phases: phases(["[battle-brother] Build squad a", "in_progress"]), slices: [{ id: "a", key: "K-2" }, { id: "b", key: "K-1" }, { id: "c" }], notes: {} });
+		expect(t).toContain("squad a key K-2 awaiting deployment");
+		expect(t).toContain("squad b awaiting deployment");
+		expect(t).toContain("squad c awaiting deployment");
+	});
+
 	test("squad precedence: an agent beats failed, failed beats stopped", () => {
 		const row = (over: Partial<ViewInput>) => text({ phases: phases(["[battle-brother] x", "pending"]), slices: [{ id: "a" }], ...over });
 		const forging = row({ agents: { x: { id: "a" } }, notes: { a: { failed: true } } });

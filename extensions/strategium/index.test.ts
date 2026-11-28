@@ -1456,6 +1456,39 @@ describe("the Captain's limits", () => {
 		expect(await s.call({ action: "slices", slices: [{ id: "S1", parallel: true, files: [] }] })).toBe("ERROR squad S1 lists no files");
 	});
 
+	describe("a squad may carry the key of a ticket this session holds", () => {
+		const sq = (id: string, key?: string) => ({ id, parallel: true, files: [`${id}.ts`], ...(key ? { key } : {}) });
+
+		test("a held key is kept, shown by slices and status; the run's own key and no key show nothing", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1" });
+			claim(s.dir, "K-2", "sess-0001");
+			expect(await s.call({ action: "slices", slices: [sq("S1", "K-2"), sq("S2", "K-1"), sq("S3")] })).toBe("SQUADS S1 (key K-2, parallel), S2 (parallel), S3 (parallel)");
+			const status = await s.call({ action: "status" });
+			expect(status).toContain("SQUAD S1 key K-2");
+			expect(status).not.toContain("SQUAD S2");
+			expect(status).not.toContain("SQUAD S3");
+		});
+
+		test("a key this session does not hold is refused before any effect", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1" });
+			claim(s.dir, "K-3", "sess-0002");
+			await s.call({ action: "slices", slices: [sq("S0")] });
+			for (const key of ["K-2", "K-3"])
+				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toBe(`ERROR squad S1 key ${key} is not held by this session: begin or switch to it first`);
+			expect(await s.call({ action: "status" })).not.toContain("SQUAD ");
+			expect(await s.call({ action: "slices", slices: [sq("S0")] })).toBe("SQUADS S0 (parallel)");
+		});
+
+		test("a malformed key is refused like a KEY", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1" });
+			for (const key of [" K-2", "K-2\n", "x".repeat(65)])
+				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toStartWith("ERROR bad key on squad S1");
+		});
+	});
+
 	test.skipIf(process.platform === "linux")("overlap is found across case and separators", async () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });

@@ -14,7 +14,7 @@ export type Depth = "truecolor" | "256";
 type Ansi = `\x1b[${string}`; // an escape sequence, not a hex: keeps a Theme out of renderCockpit
 export type Palette = Record<Tone, Ansi> & { bg?: Ansi }; // a foreground sequence per tone, bg a background one
 export type Nav = { cursor?: { id: string; at: number }; shown?: { phase: number; from: number }; tops?: Record<string, number>; detail?: { id: string; transcript?: string } }; // cursor: the selected line by identity and its position; shown: a browsed station and the active one it was taken at; tops: the first line a windowed box shows, by box title, and the first row of an open detail under `detail`, and under `transcript` the rows an open transcript is scrolled up from its bottom (renderCockpit writes them, as only it knows the room); detail: the line whose detail is open, by identity, and `transcript` the agent id whose transcript replaces it. In memory only (see cockpitView)
-type SliceIn = { id: string; parallel?: boolean; files?: string[]; tier?: string };
+type SliceIn = { id: string; parallel?: boolean; files?: string[]; tier?: string; key?: string };
 export type ViewInput = {
 	nav?: Nav;
 	key: string;
@@ -456,7 +456,9 @@ export function cockpitView(input: ViewInput) {
 		const [kind, state] = squadState(id);
 		const b = named(id);
 		const glyph = mark([...(input.deployed ?? [])].findLast(([, d]) => d.squad === id)?.[0]); // the newest deployed agent, the one Enter opens
-		const who = b ? `${oneLine(b.name)}${badges(b)}${glyph} · squad ${oneLine(id)} ${state}` : `squad ${oneLine(id)}${glyph} ${state}`;
+		const own = [...(input.slices ?? []), ...(input.stopped ?? [])].find(s => s.id === id)?.key;
+		const at = own !== undefined && own !== input.key ? ` key ${oneLine(own)}` : ""; // another ticket's squad says so; the run's own key stays silent
+		const who = b ? `${oneLine(b.name)}${badges(b)}${glyph} · squad ${oneLine(id)}${at} ${state}` : `squad ${oneLine(id)}${at}${glyph} ${state}`;
 		return { id, key: `squad:${id}`, kind, mark: MARK[kind], text: label(input.notes[id]?.veteran ? ic.veteran : ic.brother, who) };
 	});
 
