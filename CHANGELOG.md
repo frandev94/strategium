@@ -1,3 +1,9 @@
+## [0.2.73] - 2026-11-28
+
+### 📚 Documentation
+
+- Illumination splits a large plan into sub-issues
+- Split deliveries — refusal comment, statuses and edge cases
 ## [0.2.72] - 2026-11-28
 
 ### 📚 Documentation
