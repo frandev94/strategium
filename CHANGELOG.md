@@ -1,3 +1,16 @@
+## [0.2.71] - 2026-11-28
+
+### 🚀 Features
+
+- *(timer)* The clock follows the agents, overlaps split
+
+### 🐛 Bug Fixes
+
+- *(timer)* Held keys under takeover, pools and failed writes
+
+### 📚 Documentation
+
+- Hold, the focus switch and split alerts
 ## [0.2.70] - 2026-11-28
 
 ### 🐛 Bug Fixes
