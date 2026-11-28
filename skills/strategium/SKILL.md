@@ -35,6 +35,8 @@ The prompt names a theatre skill (e.g. `skill://strategium-<name>`, or a user's 
 - **House rules:** the rules that override this skill.
 - **Extra skills:** skills that briefs must name on top of the core's (per squad kind, study notes).
 
+To write a user's theatre, read `skill://strategium-theatre-generator`: it interviews the user, verifies every command against the installed tools, and writes `theatre-<name>` as a user-level skill with a `## Strategium` section that answers the parts above. Writing one is a task for the user's own session, not part of a run.
+
 With no theatre, skip all external writes: the delivery is the branch with its commits, nothing is pushed. With ticketing on and no theatre, ask the user for the booked minutes and the acceptance criteria.
 
 The kickoff may say `no theatre was named`: naming no theatre is not the same as "no theatre" or `none`, which are a choice, and a theatre set in `STRATEGIUM_THEATRE` counts as named. With none named, find the repo in the Objective: an issue URL names `OWNER/REPO`; else the session cwd's git repo; else ask the user for a path, `OWNER/REPO` or no theatre. An issue URL on github.com, or `git -C <repo> remote get-url origin` on github.com with `gh repo view OWNER/REPO` succeeding → read `skill://strategium-github` and call `begin` again on the same key with `theatre: github`. Otherwise run with no theatre; when `gh` is missing or logged out, say so and point to `/skill:strategium-setup`.
