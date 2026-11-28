@@ -1,3 +1,10 @@
+## [0.2.64] - 2026-11-28
+
+### 📚 Documentation
+
+- *(theatre)* The GitHub theatre sets an issue's relationships
+- *(theatre)* Relationships with gh's own flags, open same-repo issues only
+- *(theatre)* Only the relationship steps that can happen at creation
 ## [0.2.63] - 2026-11-28
 
 ### 🚀 Features
