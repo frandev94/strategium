@@ -499,6 +499,89 @@ describe("the /strategium command", () => {
 			expect(await call({ action: "status" })).not.toContain("RUN ");
 		});
 
+		test.each([["x/../y"], ["x/../../outside"], ["a\nb"], ["GitHub"], ["strategium-../x"]])("a bad theatre name %j is an ERROR and nothing begins (B1)", async raw => {
+			const roots = skillRoots([], []);
+			// A skill that a path-escaping name would reach: <temp>/outside/SKILL.md beside the roots.
+			const outside = join(roots.plugin, "..", "outside");
+			mkdirSync(outside, { recursive: true });
+			writeFileSync(join(outside, "SKILL.md"), "---\nname: outside\ndescription: x\n---\n");
+			const { call, command, sent } = setup("sess-0001", undefined, { skillRoots: roots });
+			const out = await call({ action: "begin", key: "K-1", theatre: raw });
+			expect(out).toBe(`ERROR bad theatre name ${JSON.stringify(raw)}: letters, digits and - only`);
+			expect(out).not.toContain("\n");
+			await command(`K-5 ${raw.replace(/\s/g, "")}`);
+			expect(sent).toEqual([]);
+			expect(await call({ action: "status" })).not.toContain("RUN ");
+		});
+
+		test("an empty theatre- folder without SKILL.md is not a theatre (N1/M4)", async () => {
+			const roots = skillRoots([], []);
+			mkdirSync(join(roots.user[0], "theatre-x"), { recursive: true });
+			const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+			expect(await call({ action: "begin", key: "K-1", theatre: "x" })).toContain("ERROR unknown theatre x");
+		});
+
+		test("begin with strategium-github spelled out stores and shows github (N1/M6)", async () => {
+			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots(["strategium-github"], []) });
+			expect(await call({ action: "begin", key: "K-1", theatre: "strategium-github" })).toContain("THEATRE github skill://strategium-github");
+			expect(await call({ action: "status" })).toContain("RUN K-1 theatre=github");
+		});
+
+		test("the new-shift reminder names the user's theatre skill (N1/M7)", async () => {
+			const { call, sub, sent } = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+			setSystemTime(new Date(2026, 10, 15, 17, 0, 0));
+			await call({ action: "begin", key: "K-1", booked: 120, theatre: "personal" });
+			await call({ action: "stop" });
+			setSystemTime(new Date(2026, 10, 16, 9, 0, 0));
+			await sub("resume");
+			expect(sent.at(-1)).toContain("skill://theatre-personal ");
+		});
+
+		test("session_start names the resolved skill, and warns on an unknown default (N1/M8, M12)", async () => {
+			process.env.STRATEGIUM_THEATRE = "personal";
+			try {
+				const a = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+				for (const h of a.handlers.session_start) await h({}, a.ctx);
+				expect(a.notes.join("\n")).toContain("Strategium loaded with theatre personal (skill://theatre-personal)");
+				const b = setup("sess-0002", undefined, { skillRoots: skillRoots([], []) });
+				for (const h of b.handlers.session_start) await h({}, b.ctx);
+				expect(b.notes.join("\n")).toContain("ERROR unknown theatre personal");
+			} finally {
+				delete process.env.STRATEGIUM_THEATRE;
+			}
+		});
+
+		test("a theatre skill whose frontmatter name differs is an ERROR (N4)", async () => {
+			const roots = skillRoots([], []);
+			mkdirSync(join(roots.user[0], "theatre-odd"), { recursive: true });
+			writeFileSync(join(roots.user[0], "theatre-odd", "SKILL.md"), "---\nname: something-else\ndescription: x\n---\n");
+			const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+			const out = await call({ action: "begin", key: "K-1", theatre: "odd" });
+			expect(out).toContain('declares name "something-else", not theatre-odd');
+			expect(await call({ action: "status" })).not.toContain("RUN ");
+		});
+
+		test("the default roots follow omp's agent dir override and the project ancestors (N2)", async () => {
+			const root = mkdtempSync(join(tmpdir(), "st-agent-"));
+			dirs.push(root);
+			mkdirSync(join(root, "agent", "skills", "theatre-envdir"), { recursive: true });
+			writeFileSync(join(root, "agent", "skills", "theatre-envdir", "SKILL.md"), "---\nname: theatre-envdir\ndescription: x\n---\n");
+			mkdirSync(join(root, "proj", "sub"), { recursive: true });
+			mkdirSync(join(root, "proj", ".omp", "skills", "theatre-proj"), { recursive: true });
+			writeFileSync(join(root, "proj", ".omp", "skills", "theatre-proj", "SKILL.md"), "---\nname: theatre-proj\ndescription: x\n---\n");
+			const cwd = spyOn(process, "cwd").mockReturnValue(join(root, "proj", "sub"));
+			process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+			try {
+				const { call } = setup();
+				expect(await call({ action: "begin", key: "K-1", theatre: "envdir" })).toContain("skill://theatre-envdir");
+				await call({ action: "end" });
+				expect(await call({ action: "begin", key: "K-2", theatre: "proj" })).toContain("skill://theatre-proj");
+			} finally {
+				delete process.env.PI_CODING_AGENT_DIR;
+				cwd.mockRestore();
+			}
+		});
+
 		test("none stays valid with no skill roots at all", async () => {
 			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots([], []) });
 			const begun = await call({ action: "begin", key: "K-1", theatre: "none" });
@@ -575,7 +658,7 @@ describe("the /strategium command", () => {
 		const a = setup("sess-0001");
 		await a.call({ action: "begin", key: "K-1" });
 		const b = setup("sess-0002", a.dir);
-		await b.start();
+		for (const h of b.handlers.session_start) await h({}, b.ctx);
 		const before = b.footer.length;
 		await b.command("K-1");
 		expect(b.sent[0]).toContain("could not begin run K-1");
@@ -8634,7 +8717,7 @@ describe("the debrief at end", () => {
 		const before = JSON.parse(readFileSync(cockpitPath("sess-0001"), "utf8"));
 		expect(before.notes.S1).toBeDefined();
 		const b = setup("sess-0002", a.dir);
-		await b.start();
+		for (const h of b.handlers.session_start) await h({}, b.ctx);
 		await b.call({ action: "begin", key: "K-1", theatre: "github", takeover: "sess-0001" });
 		for (const h of b.handlers.tool_result) await h({ toolName: "todo", isError: false, details: { phases: [{ name: "Skirmish", tasks: [{ content: "[captain] Skirmish", status: "in_progress" }] }] } }, b.ctx);
 		const after = JSON.parse(readFileSync(cockpitPath("sess-0002"), "utf8"));

@@ -173,24 +173,41 @@ const runsDir = () => path.join(stateDir(), "runs");
 
 /** Where a theatre skill can live: the plugin's skills dir, and the user dirs omp scans (discovery/builtin.ts, discovery/agents.ts, autolearn/managed-skills.ts). Injectable for tests. */
 type SkillRoots = { plugin: string; user: string[] };
-const defaultSkillRoots = (): SkillRoots => ({
-	plugin: path.join(import.meta.dir, "../../skills"),
-	user: [
-		path.join(homedir(), ".omp", "agent", "skills"),
-		path.join(homedir(), ".omp", "agent", "managed-skills"),
-		path.join(homedir(), ".agents", "skills"),
-		path.join(homedir(), ".agent", "skills"),
-		path.join(process.cwd(), ".omp", "skills"),
-	],
-});
+const defaultSkillRoots = (): SkillRoots => {
+	const home = homedir();
+	// omp exports its agent dir (profiles included) as PI_CODING_AGENT_DIR.
+	const agent = process.env.PI_CODING_AGENT_DIR?.trim() || path.join(home, ".omp", "agent");
+	const user = [path.join(agent, "skills"), path.join(agent, "managed-skills"), path.join(home, ".agents", "skills"), path.join(home, ".agent", "skills")];
+	// The project's ancestors, closest first; home is the user root, never a project.
+	for (let dir = process.cwd(); dir !== home; ) {
+		user.unshift(path.join(dir, ".omp", "skills"), path.join(dir, ".agents", "skills"), path.join(dir, ".agent", "skills"));
+		const up = path.dirname(dir);
+		if (up === dir) break;
+		dir = up;
+	}
+	return { plugin: path.join(import.meta.dir, "../../skills"), user: [...new Set(user)] };
+};
+
+/** The `name` a SKILL.md declares in its frontmatter, if any. */
+function declaredName(file: string): string | undefined {
+	const fm = readFileSync(file, "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+	return fm?.[1].match(/^name:[ \t]*(.+?)[ \t]*$/m)?.[1].replace(/^(["'])(.*)\1$/, "$2");
+}
 
 /** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>`; `none` has no skill. Either prefix may be spelled out. */
 function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?: string; error?: string } {
 	const name = raw.replace(/^(?:strategium|theatre)-/, "");
+	// The name becomes a path: only a lower-case slug gets that far.
+	if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return { name, error: `ERROR bad theatre name ${JSON.stringify(raw)}: letters, digits and - only` };
 	if (name === "none") return { name };
 	const tries: [string, string][] = [[`strategium-${name}`, roots.plugin], ...roots.user.map((r): [string, string] => [`theatre-${name}`, r])];
 	const hit = tries.find(([skill, root]) => existsSync(path.join(root, skill, "SKILL.md")));
-	if (hit) return { name, skill: hit[0] };
+	if (hit) {
+		const file = path.join(hit[1], hit[0], "SKILL.md");
+		const declared = hit[0].startsWith("theatre-") ? declaredName(file) : undefined;
+		if (declared !== undefined && declared !== hit[0]) return { name, error: `ERROR theatre ${name}: ${file} declares name ${JSON.stringify(declared)}, not ${hit[0]}: omp loads skills by that name` };
+		return { name, skill: hit[0] };
+	}
 	return { name, error: `ERROR unknown theatre ${name}: no ${tries.map(([skill, root]) => path.join(root, skill, "SKILL.md")).join(", no ")}` };
 }
 
