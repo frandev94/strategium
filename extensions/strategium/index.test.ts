@@ -450,6 +450,17 @@ describe("the /strategium command", () => {
 	});
 
 	describe("a theatre name resolves to a plugin or a user skill (#187)", () => {
+		test("a theatre written from the generator's template loads by name (#189)", async () => {
+			const generator = readFileSync(join(import.meta.dir, "../../skills/strategium-theatre-generator/SKILL.md"), "utf8").replace(/\r\n/g, "\n");
+			const template = generator.match(/```markdown\n([\s\S]*?)\n```/)?.[1];
+			expect(template).toBeDefined();
+			const roots = skillRoots([], []);
+			mkdirSync(join(roots.user[0], "theatre-demo"), { recursive: true });
+			writeFileSync(join(roots.user[0], "theatre-demo", "SKILL.md"), (template as string).replaceAll("<name>", "demo"));
+			const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+			expect(await call({ action: "begin", key: "K-1", theatre: "demo" })).toContain("THEATRE demo skill://theatre-demo");
+		});
+
 		test("personal loads the user's theatre-personal; begin and status say so", async () => {
 			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
 			const begun = await call({ action: "begin", key: "K-1", theatre: "personal" });
