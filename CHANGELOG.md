@@ -1,3 +1,17 @@
+## [0.2.69] - 2026-11-28
+
+### 🚀 Features
+
+- *(timer)* Squads carry a ticket key
+
+### 🐛 Bug Fixes
+
+- *(timer)* The squad key refusal says what is held today
+
+### 📚 Documentation
+
+- A squad's ticket key
+- Which squad keys are held today
 ## [0.2.68] - 2026-11-28
 
 ### 🚀 Features
