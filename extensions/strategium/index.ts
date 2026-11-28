@@ -23,6 +23,7 @@ import {
 	poolOf,
 	splitMin,
 	release,
+	shareMin,
 	safeName,
 	VIA_REASONS,
 	viaOf,
@@ -49,6 +50,9 @@ import { DEFAULT_THEME, isTheme, THEMES, type ThemeName } from "./themes";
 type Where = { station: string; back?: true; seal?: string; task?: string };
 type Tier = "light" | "standard" | "heavy";
 type Slice = { id: string; parallel: boolean; files: string[]; tier?: Tier; key?: string };
+// `held`: the other tickets this run holds (see the hold action), by key. Each entry is that key's own booking for the day: `untimed` (no booking), or `booked`/`via` waiting for the key's first start.
+// `day`: the day (YYYY-MM-DD) a waiting `booked` was given for; on another day it is dropped.
+type Held = { untimed?: true; booked?: number; via?: Via; day?: string };
 // `hidden`: the tools hidden from the Captain for this run, put back when it ends. `slices`: the plan's squads as declared.
 // `launched`: the parallel squads went out together in one task call.
 // `agents`: the running battle-brothers and veterans, by the agent id the host allocated → the squad each builds.
@@ -62,6 +66,8 @@ type Slice = { id: string; parallel: boolean; files: string[]; tier?: Tier; key?
 // or done (finished completed). `builds`: the battle-brother spawns per squad id; the second runs one tier up (see tierFor).
 // `phases`: the todo as last seen, so the cockpit boxes and seals come back after a restart.
 // `since`: local ISO time of the run's first begin (kept by a same-key begin and a takeover); the debrief reads the key's day-file events from then on. Absent: the run began before it was stored.
+// `focus`: the key the Captain works on (absent: `key`); it counts while the run's clock runs. A held key counts only while an agent of one of its squads runs and the focus key is open (see follow).
+// `held`: see Held. Absent on a single-key run, so such a run file is unchanged.
 type Run = {
 	key: string;
 	theatre: string;
@@ -89,6 +95,8 @@ type Run = {
 	merged?: true;
 	phases?: Phase[];
 	since?: string;
+	focus?: string;
+	held?: Record<string, Held>;
 	ratings?: Record<string, Rating>; // agent id → the Captain's rating (the rate action); read through cleanRatings
 	recorded?: string[]; // vault event ids already attempted (begin, seal:<id>, pr), so a replay or restart adds no second daily line; read through cleanRecorded
 };
@@ -456,6 +464,7 @@ function readRun(sid: string): Run | undefined {
 			run.ratings = cleanRatings(run.ratings);
 			if ("recorded" in run) run.recorded = cleanRecorded(run.recorded);
 			if (run.merged !== true) delete run.merged;
+			cleanRunHeld(run);
 		}
 		return run;
 	} catch {
@@ -467,9 +476,18 @@ function readRun(sid: string): Run | undefined {
 function ownRun(sid: string): Run | undefined {
 	const run = readRun(sid);
 	if (!run) return undefined;
-	if (holds(stateDir(), run.key, sid)) return run;
+	if (holds(stateDir(), run.key, sid)) return lose(run, sid);
 	dropFiles(sid);
 	return undefined;
+}
+
+/** `run` without the held keys this session no longer holds (taken over by another session), and without a focus on one of them. Nothing writes on a key a session lost. */
+function lose(run: Run, sid: string): Run {
+	if (!run.held) return run;
+	const kept = Object.entries(run.held).filter(([k]) => holds(stateDir(), k, sid));
+	if (kept.length === Object.keys(run.held).length) return run;
+	const held = kept.length ? Object.fromEntries(kept) : undefined;
+	return { ...run, held, ...(run.focus !== undefined && !(held && Object.hasOwn(held, run.focus)) ? { focus: undefined } : {}) };
 }
 
 function writeRun(run: Run): void {
@@ -488,7 +506,8 @@ function allRuns(): Run[] {
 				return undefined;
 			}
 		})
-		.filter((r): r is Run => typeof r?.key === "string" && typeof r.sid === "string");
+		.filter((r): r is Run => typeof r?.key === "string" && typeof r.sid === "string")
+		.map(cleanRunHeld);
 }
 
 // Session ids share a time prefix, so the tail tells sessions apart.
@@ -506,6 +525,61 @@ function openFile(key: string): string | undefined {
 }
 
 const isOpen = (key: string) => openFile(key) !== undefined;
+
+/** A run file's `held` and `focus` as the plugin writes them: a bad key, booking or via is dropped; a focus outside the run's keys is deleted. */
+function cleanRunHeld(run: Run): Run {
+	if ("held" in run) {
+		const rows = Object.entries(Array.isArray(run.held) ? {} : asObj(run.held)).flatMap(([k, e]) => {
+			if (!isKey(k) || k === run.key) return [];
+			const o = asObj(e);
+			const held: Held = {};
+			if (o.untimed === true) held.untimed = true;
+			if (typeof o.booked === "number" && Number.isSafeInteger(o.booked) && o.booked > 0) held.booked = o.booked;
+			if (isVia(o.via)) held.via = { key: o.via.key, reason: o.via.reason };
+			if (typeof o.day === "string" && DAY_RE.test(o.day)) held.day = o.day;
+			return [[k, held] as const];
+		});
+		if (rows.length) run.held = Object.fromEntries(rows);
+		else delete run.held;
+	}
+	if (run.focus !== undefined && (typeof run.focus !== "string" || run.focus === run.key || !run.held || !Object.hasOwn(run.held, run.focus))) delete run.focus;
+	return run;
+}
+
+const focusOf = (run: Run) => run.focus ?? run.key;
+const keysOf = (run: Run) => [run.key, ...Object.keys(run.held ?? {})];
+const entryOf = (run: Run, k: string): Held | undefined => (run.held && Object.hasOwn(run.held, k) ? run.held[k] : undefined);
+const untimedOf = (run: Run, k: string) => (k === run.key ? run.untimed === true : entryOf(run, k)?.untimed === true);
+
+/** `k` timed with no booking waiting: its untimed mark and its pending `booked`/`via` are spent. */
+function timedOf(run: Run, k: string): Run {
+	if (k === run.key) {
+		const { untimed: _u, ...timed } = run;
+		return timed;
+	}
+	return entryOf(run, k) ? { ...run, held: { ...run.held, [k]: {} } } : run;
+}
+
+/** The key a squad works for, by squad id from the declared and stopped squads (never from a stored copy); undefined when that key is not one of the run's. */
+function squadKey(run: Run, id: string): string | undefined {
+	const k = [...(run.slices ?? []), ...(run.stopped ?? [])].find(s => s.id === id)?.key ?? run.key;
+	return keysOf(run).includes(k) ? k : undefined;
+}
+
+/** `run` with the held keys this session can claim (naming `takeover` for another session's); the others, and a focus on them, are dropped. */
+function adopt<T extends { held?: Record<string, Held>; focus?: string }>(run: T, sid: string, takeover?: string): T {
+	if (!run.held) return run;
+	const rows = Object.entries(run.held).filter(([k]) => {
+		try {
+			claim(stateDir(), k, sid, takeover);
+			return true;
+		} catch {
+			return false;
+		}
+	});
+	const held = rows.length ? Object.fromEntries(rows) : undefined;
+	return { ...run, held, focus: run.focus !== undefined && held && Object.hasOwn(held, run.focus) ? run.focus : undefined };
+}
 
 /** The ERROR line for a `via` that cannot be recorded, or undefined. Runs before any claim or file write. */
 function viaError(via: unknown, booked?: number): string | undefined {
@@ -552,6 +626,60 @@ function stopKey(key: string, reason?: "shutdown" | "idle", at = nowIso()): bool
 	return true;
 }
 
+/** Stop every key of the run at one moment; true when the focus key was running. */
+function stopAll(run: Run, reason?: "shutdown" | "idle", at = nowIso()): boolean {
+	const focus = focusOf(run);
+	let was = false;
+	for (const k of keysOf(run)) {
+		const stopped = stopKey(k, reason, at);
+		if (k === focus) was = stopped;
+	}
+	return was;
+}
+
+/** The booking waiting in a held entry, only when it was given for today. */
+function pending(e: Held | undefined): Held | undefined {
+	return e?.booked !== undefined && e.day === path.basename(today(), ".jsonl") ? e : undefined;
+}
+
+/** Start `k` for the run: a held key uses its waiting booking; one with no booking today starts unbooked (`unbooked`) so the Captain fetches it. */
+function startOwn(run: Run, k: string): { run: Run; unbooked: boolean } {
+	const e = k === run.key ? undefined : entryOf(run, k);
+	const p = pending(e);
+	try {
+		startKey(k, p?.booked, undefined, untimedOf(run, k) && p?.booked === undefined, p?.via);
+		return { run: e?.booked !== undefined ? timedOf(run, k) : run, unbooked: false };
+	} catch {
+		startKey(k, undefined, undefined, true);
+		return { run, unbooked: true };
+	}
+}
+
+/**
+ * Open and close the run's keys after the agents or the clock changed. The focus key runs by itself; another key runs only while
+ * the focus key is open and an agent of one of its squads runs. A held key whose claim this session lost is dropped, with no event.
+ * A run with only its own key comes back unchanged and writes nothing.
+ */
+function follow(run: Run, sid: string): { run: Run; unbooked: string[] } {
+	if (!run.held) return { run, unbooked: [] };
+	let next = lose(run, sid);
+	const focus = focusOf(next);
+	const captain = isOpen(focus);
+	const busy = new Set(Object.values(next.agents ?? {}).map(a => squadKey(next, a.id)));
+	const unbooked: string[] = [];
+	for (const k of keysOf(next)) {
+		if (k === focus) continue;
+		const should = captain && busy.has(k);
+		const open = isOpen(k);
+		if (should && !open) {
+			const started = startOwn(next, k);
+			next = started.run;
+			if (started.unbooked) unbooked.push(k);
+		} else if (!should && open) stopKey(k);
+	}
+	return { run: next, unbooked };
+}
+
 /** Raised when a new day starts without its booking; the command hands it to the Captain to fetch. */
 class NewShift extends Error {}
 
@@ -561,23 +689,29 @@ class NewShift extends Error {}
  * today's booked minutes it throws NewShift, so they are looked up (theatre) or asked, not guessed.
  */
 function shift(run: Run, booked?: number): string {
-	const today_ = bookedMin(load(today()), run.key);
+	const k = focusOf(run);
+	const held = k === run.key ? undefined : entryOf(run, k);
+	// A held key's booking waiting from hold is used when none is given.
+	const wait = pending(held);
+	const bk = booked ?? wait?.booked;
+	const via = booked === undefined ? wait?.via : undefined;
 	// A run without a booking has no shifts to ask for: it just counts again.
-	if (run.untimed && booked === undefined) {
-		startKey(run.key, undefined, undefined, true);
-		return `resumed ${run.key}`;
+	if (untimedOf(run, k) && bk === undefined) {
+		startKey(k, undefined, undefined, true);
+		return `resumed ${k}`;
 	}
-	if (run.untimed && booked !== undefined) {
+	if (untimedOf(run, k)) {
 		// spendIdle may have rewritten the run file already, so clear `untimed` from its current content.
-		const { untimed: _u, ...timed } = readRun(run.sid) ?? run;
-		writeRun(timed);
-		startKey(run.key, booked);
-		return `timed ${run.key}: booked ${booked} min today`;
+		writeRun(timedOf(readRun(run.sid) ?? run, k));
+		startKey(k, bk, undefined, false, via);
+		return `timed ${k}: booked ${bk} min today`;
 	}
-	if (booked === undefined && today_ === undefined)
-		throw new NewShift(`new day for ${run.key}: today's booked minutes are needed for the new shift`);
-	startKey(run.key, booked);
-	return today_ === undefined ? `new shift for ${run.key} today, booked ${booked} min` : `resumed ${run.key}`;
+	const today_ = bookedMin(load(today()), k);
+	if (bk === undefined && today_ === undefined)
+		throw new NewShift(`new day for ${k}: today's booked minutes are needed for the new shift`);
+	startKey(k, bk, undefined, false, via);
+	if (held?.booked !== undefined) writeRun(timedOf(readRun(run.sid) ?? run, k));
+	return today_ === undefined ? `new shift for ${k} today, booked ${bk} min` : `resumed ${k}`;
 }
 
 /** Manual correction: `min` minutes added to (or, negative, taken from) today's time for the run's ticket. */
@@ -597,21 +731,31 @@ const GAP_MS = 3 * 60_000;
  * at, or undefined when there was no gap. With `force` the block is closed even without a gap: a session that takes a
  * ticket over has to close the previous turn, or the new booking would never start.
  */
-function closeGap(run: Run, force = false): string | undefined {
+function closeGap(run: Run, force = false, only?: string): string | undefined {
 	const beat = lastBeat(run.sid);
 	if (!force && (!beat || Date.now() - new Date(beat).getTime() < GAP_MS)) return undefined;
 	const at = beat ?? nowIso();
-	// The stop goes in the file that holds the start: a start left open in another day would grow
-	// its elapsed for ever and book minutes that were never worked.
-	const file = openFile(run.key);
-	if (!file) return undefined;
-	append(file, { ts: at, event: "stop", key: run.key });
-	return at;
+	let closed = false;
+	for (const k of only === undefined ? keysOf(run) : [only]) {
+		// The stop goes in the file that holds the start: a start left open in another day would grow
+		// its elapsed for ever and book minutes that were never worked.
+		const file = openFile(k);
+		if (!file) continue;
+		append(file, { ts: at, event: "stop", key: k });
+		closed = true;
+	}
+	return closed ? at : undefined;
+}
+
+/** `key` is ours now: the open block of any other run that held it (as its own or a held key) ends here. */
+function closeHolders(sid: string, key: string): void {
+	for (const o of allRuns()) if (o.sid !== sid && keysOf(o).includes(key)) closeGap(o, true, key);
 }
 
 /** Claim `key` for session `sid`. A ticket held by a crashed session is taken over by naming its id in `takeover`. */
 function begin(sid: string, key: string, theatre: string, booked?: number, spent?: number, takeover?: string, ownRepo?: { repo?: string }, via?: Via): void {
 	claim(stateDir(), key, sid, takeover);
+	closeHolders(sid, key);
 	const other = allRuns().find(r => r.key === key && r.sid !== sid);
 	if (other) {
 		// Force: the ticket changes hands, so its open block ends here whatever the heartbeat gap is.
@@ -631,21 +775,27 @@ function begin(sid: string, key: string, theatre: string, booked?: number, spent
 		}
 		dropFiles(other.sid);
 	}
-	const mine = readRun(sid);
+	const read = readRun(sid);
+	const mine = read && lose(read, sid);
 	if (mine && mine.key !== key) {
-		stopKey(mine.key);
-		release(stateDir(), mine.key, sid);
+		for (const k of keysOf(mine)) {
+			if (k === key) continue;
+			stopKey(k);
+			release(stateDir(), k, sid);
+		}
 	}
 	const untimed = booked === undefined;
 	// Begun again on the same key, the run keeps the station it was at.
 	const keep = mine?.key === key ? mine : undefined;
 	// Begun again on the same key, every stored field stays except the booking mode. A takeover keeps the run's state too, but not the old session's hidden tools, shutdown mark or idle pause.
 	const { untimed: _u, ...own }: Partial<Run> = keep ?? other ?? {};
-	const { hidden: _h, closedBy: _c, idle: _i, ...taken } = own;
+	const { hidden: _h, closedBy: _c, idle: _i, ...rest } = own;
+	// A takeover claims the held keys of the run it takes with the same id; one it cannot claim leaves the run.
+	const taken = keep ? rest : adopt(rest, sid, takeover);
 	// The taken run's builders ran in the other session: none runs here, so its squads are stopped, as in the plan-approve hand-off.
 	const kept = keep ? own : other?.agents ? settle({ ...taken } as Run, {}, Object.values(other.agents)) : taken;
 	// A run begun under another key still hands its hidden tools on, or end could never restore them.
-	writeRun({ ...kept, ...(mine?.hidden ? { hidden: mine.hidden } : {}), key, theatre, sid, repo: ownRepo ? ownRepo.repo : keep ? keep.repo : other?.repo, since: keep?.since ?? other?.since ?? nowIso(), ...(untimed ? { untimed: true as const } : {}) });
+	writeRun({ ...kept, ...(mine?.hidden ? { hidden: mine.hidden } : {}), key, theatre, sid, repo: ownRepo ? ownRepo.repo : keep ? keep.repo : other?.repo, since: keep?.since ?? other?.since ?? nowIso(), focus: undefined, ...(untimed ? { untimed: true as const } : {}) });
 	beat(sid);
 	sweepPointers();
 	startKey(key, booked, spent, untimed, via);
@@ -687,6 +837,9 @@ const foreign = (run: Run, s: Slice) => (s.key !== undefined && s.key !== run.ke
 /** One `SQUAD <id> key <key>` line per squad of another ticket, each led by a newline. */
 const squadKeyLines = (run?: Run) =>
 	run ? [...(run.slices ?? []), ...(run.stopped ?? [])].flatMap(s => (foreign(run, s) ? [`\nSQUAD ${s.id} key ${s.key}`] : [])).join("") : "";
+
+/** One `HOLD <key>` line per held key, and `FOCUS <key>` when the Captain's focus is not the run's key, each led by a newline. */
+const heldLines = (run?: Run) => (run ? [...Object.keys(run.held ?? {}).map(k => `\nHOLD ${k}`), ...(run.focus ? [`\nFOCUS ${run.focus}`] : [])].join("") : "");
 
 /** The key's events from the day of `since` to today (at most 366 day files). An unparsable or missing `since` reads today only. */
 function eventsSince(key: string, since?: string): Ev[] {
@@ -781,19 +934,22 @@ function writeDebrief(run: Run, reported: Reported | undefined, live: { key?: st
 function endRun(sid: string, key?: string, takeover?: string, reported?: Reported, live?: { key?: string; notes: Record<string, Note>; deployed?: Map<string, Deployed>; servoSkull?: { spend?: Spend } }, names = false, out?: { summary?: string[] }): string {
 	// ownRun() may drop the run file, so ask for it once.
 	const mine = ownRun(sid);
-	const run = key && key !== mine?.key ? allRuns().find(r => r.key === key) : mine;
-	if (!run) return "ERROR no run to end in this session";
+	const found = key && key !== mine?.key ? allRuns().find(r => r.key === key) : mine;
+	if (!found) return "ERROR no run to end in this session";
+	let run = found;
 	if (run.sid !== sid) {
 		if (!takeover) return `ERROR ${run.key} belongs to session ${shortSid(run.sid)}; end it there, or take it over with that id`;
 		claim(stateDir(), run.key, sid, takeover);
+		// Its held keys follow with the same takeover; one this session cannot claim stays with its holder.
+		run = adopt(run, sid, takeover);
 		closeGap(run);
 	}
-	stopKey(run.key);
+	stopAll(run);
 	// The roster record goes in before the claim is released: until then the brothers still count as on campaign.
 	const record = names ? recordRun(run) : undefined;
 	// recordRun already waited out a busy lock: a second full wait would freeze the end again.
 	const tally = recordTally(run, rolesFor(run, live), record?.error === "roster busy" ? 2000 : undefined);
-	release(stateDir(), run.key, sid);
+	for (const k of keysOf(run)) release(stateDir(), k, sid);
 	// After the last span is closed and before the run's files go: the debrief reads them.
 	const lines = writeDebrief(run, reported, live, run.sid === sid, names ? { rows: record?.honours ?? [], ...(record?.error ? { unsaved: record.error } : {}) } : undefined, out);
 	dropFiles(run.sid);
@@ -1978,16 +2134,30 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		idleSince = undefined;
 		if (run.idle) writeRun({ ...run, idle: undefined });
 	};
+	/** The run's keys after its agents or clock changed (see follow), written when they changed; a key left with no booking today is announced. Never throws: hooks call it. */
+	const unbookedText = (run: Run, k: string) => `${k} has no booking today: call strategium ${k === run.key ? "start with" : `hold key ${k}`} booked <min>.`;
+	const followRun = (run: Run, sid: string, ctx: SessionCtx): Run => {
+		try {
+			const f = follow(run, sid);
+			for (const k of f.unbooked) notify(ctx, unbookedText(run, k), "warning");
+			if (f.run !== run) writeRun(f.run);
+			return f.run;
+		} catch (err) {
+			notify(ctx, `Strategium could not follow the agents' clock: ${end(err instanceof Error ? err.message : String(err))}`, "warning");
+			return run;
+		}
+	};
 	/** Continue a paused run. The heartbeat is renewed so tick does not read the time since the last beat as a freeze. A timed run on a new day needs today's booking first and stays paused. */
 	const resumeOrWarn = (run: Run, sid: string, ctx: SessionCtx): string | undefined => {
 		try {
 			const resumed = shift(run);
 			beat(sid);
+			followRun(readRun(sid) ?? run, sid, ctx);
 			return resumed;
 		} catch (err) {
 			notify(
 				ctx,
-				err instanceof NewShift ? `Strategium run ${run.key} needs today's booking. Book it with /strategium-resume <min>.` : `Strategium could not resume the run: ${end(err instanceof Error ? err.message : String(err))} Try /strategium-resume again.`,
+				err instanceof NewShift ? `Strategium run ${focusOf(run)} needs today's booking. Book it with /strategium-resume <min>.` : `Strategium could not resume the run: ${end(err instanceof Error ? err.message : String(err))} Try /strategium-resume again.`,
 				"warning",
 			);
 		}
@@ -2548,6 +2718,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			voxSilence: quiet || undefined,
 		};
 		writeRun(begun);
+		followRun(begun, sid, ctx);
 		vaultEvent(ctx, begun, "begin", "run begun");
 		const skill = resolveTheatre(theatre, roots).skill;
 		return `${statusLines()}${quiet ? "\nVOX SILENCE on" : ""}${skill ? `\nTHEATRE ${theatre} skill://${skill}` : ""}`;
@@ -2582,10 +2753,10 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	}
 
 	// Only the owning session alerts for its key, so each alert fires once.
-	const maybeAlert = (ctx: SessionCtx, sid: string, file: string, evs: Ev[], key: string, now: Date, el: number, bk: number) => {
-		const p = dueAlert(evs, key, now);
+	const maybeAlert = (ctx: SessionCtx, sid: string, file: string, evs: Ev[], key: string, now: Date, el: number, bk: number, among: string[]) => {
+		const p = dueAlert(evs, key, now, among);
 		if (p === undefined) return;
-		const pool = poolOf(evs, key, now);
+		const pool = poolOf(evs, key, now, among);
 		const shared = pool ? `shared via ${pool.parent}: ${pool.keys.join("+")}` : "";
 		// shortcut: two sessions ticking within the same milliseconds can both read "not alerted yet" and both alert; upgrade to an exclusive marker file if doubles are ever seen.
 		append(file, { ts: nowIso(), event: "alert", key, p, ...(pool ? { pool: pool.parent } : {}) });
@@ -2629,7 +2800,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			// ponytail: an `ask` or review the user forgot keeps the clock counting; it sounds `attention` once, no timeout.
 			// A background job that never ends (e.g. a bash watcher with timeout 0) keeps the session busy too, so the idle pause never fires.
 			const busy = !ctx.isIdle() || ctx.hasPendingMessages() || (ctx.getAsyncJobSnapshot()?.running.length ?? 0) > 0 || !!ctx.getPendingPlanReview();
-			const openIn = openFile(found.key);
+			const focus = focusOf(found);
+			const openIn = openFile(focus);
 			let running = openIn !== undefined;
 			const nowMs = Date.now();
 			if (!running || busy) idleSince = undefined;
@@ -2638,7 +2810,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const limit = limitMin * 60_000;
 			// ponytail: detection granularity is this tick (60 s); the stop is stamped at the exact idle threshold.
 			if (running && limit > 0 && idleSince !== undefined && nowMs - idleSince >= limit) {
-				stopKey(found.key, "idle", nowIso(new Date(idleSince + limit)));
+				stopAll(found, "idle", nowIso(new Date(idleSince + limit)));
 				writeRun({ ...found, idle: true });
 				idleSince = undefined;
 				running = false;
@@ -2650,22 +2822,37 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			// A block still open at midnight goes on in the new day: yesterday's ends at 00:00 and today's starts there. Without a
 			// booking, so a timed run counts with no alerts until /strategium-resume <min> gives today's. After the idle check: an idle stop
 			// stamped before midnight must land in yesterday's file, not after today's 00:00 start.
-			if (running && openIn !== today()) {
-				const midnight = nowIso(new Date(new Date().setHours(0, 0, 0, 0)));
-				append(openIn!, { ts: midnight, event: "stop", key: found.key });
-				append(today(), { ts: midnight, event: "start", key: found.key });
+			if (running) {
+				for (const k of keysOf(found)) {
+					const from = k === focus ? openIn : openFile(k);
+					if (!from || from === today()) continue;
+					const midnight = nowIso(new Date(new Date().setHours(0, 0, 0, 0)));
+					append(from, { ts: midnight, event: "stop", key: k });
+					append(today(), { ts: midnight, event: "start", key: k });
+				}
 			}
 			const file = today();
 			const evs = load(file);
 			const key = found.key;
 			const now = new Date();
-			const pool = poolOf(evs, key, now);
-			const el = Math.floor(pool ? pool.el : elapsedMin(evs, key, now));
-			const bk = (pool ? pool.booked : bookedMin(evs, key)) ?? 0;
-			ctx.ui.setStatus("strategium", renderFooter(found, evs, running, el, bk, cockpitHint(cockpitKey.key)));
+			// The run's own keys share the minutes they overlap: the footer and the alerts use the split minutes.
+			const among = keysOf(found);
+			const stat = (k: string) => {
+				const pool = poolOf(evs, k, now, among);
+				return { el: Math.floor(pool ? pool.el : shareMin(evs, k, now, among)), bk: (pool ? pool.booked : bookedMin(evs, k)) ?? 0 };
+			};
+			const { el, bk } = stat(focus);
+			const shown = focus === key ? found : { ...found, key: focus, untimed: untimedOf(found, focus) ? (true as const) : undefined };
+			ctx.ui.setStatus("strategium", renderFooter(shown, evs, running, el, bk, cockpitHint(cockpitKey.key)));
 			// A paused run never alerts. Reset first, so the clock stored below is not wiped by the first draw of a new key.
 			if (cockpit.key !== key) resetCockpit(key);
-			if (running) maybeAlert(ctx, sid, file, evs, key, now, el, bk);
+			const open = openKeys(evs);
+			for (const k of among) {
+				if (!(k === focus ? running : open.includes(k))) continue;
+				const s = stat(k);
+				// Reloaded per key: two keys of one pool share its alerts, and the first one's alert must be seen by the second.
+				maybeAlert(ctx, sid, file, load(file), k, now, s.el, s.bk, among);
+			}
 			cockpit.clock = { running, el, ...(bk ? { bk } : {}) };
 			drawCockpit(found, ctx);
 		} catch (err) {
@@ -2676,7 +2863,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 
 	const count = z.number().int().nonnegative().optional();
 	const schema = z.object({
-		action: z.enum(["begin", "repo", "start", "stop", "add", "status", "report", "end", "switch", "attention", "notify", "slices", "redraft", "name", "reuse", "rate", "seal", "signal", "record"]),
+		action: z.enum(["begin", "repo", "start", "stop", "add", "status", "report", "end", "switch", "attention", "notify", "hold", "slices", "redraft", "name", "reuse", "rate", "seal", "signal", "record"]),
 		key: z.string().optional(),
 		booked: z.number().int().positive().optional(),
 		via: z.object({ key: z.string(), reason: z.enum(VIA_REASONS) }).optional(),
@@ -2718,7 +2905,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		name: "strategium",
 		label: "Strategium",
 		description:
-			"Strategium run state and booking timer, one run per omp session (other sessions may run other tickets in parallel). Actions: begin (key, booked?, via?, spent?, theatre?, takeover?, archmagos?, vox_silence?), repo (repo), start (booked?), stop, add (minutes), status, report (date?), end (key?, takeover?, reported?), switch (key, booked?, via?, takeover?), attention (message), notify (on?), slices (slices), redraft, name (agent, squad?, again?, source?), reuse (squad), rate (agent, rating, evidence, model, effort), seal (lines), signal (pct?, eta_min?, line?, blocked?; subagents only, your own cockpit row), record (text, note?; Captain only). booked is optional: without it the run is untimed, its time is counted but there are no 50/80/100 % alerts and no new shifts. via = {key, reason: parent booking|estimate}, only with booked, when the booking is not the key's own (the theatre's lookup); keys booked through the same parent share that booking's alerts; a booked without via drops it; a new day drops it. spent = minutes already worked on the key today that strategium has not tracked; they count toward the 50/80/100 % alerts. start resumes the run; start (or begin again) with booked makes an untimed run timed, and its minutes so far count toward the booking; on a new day it opens a new shift that counts from 0 (pass today's booked minutes; else the last booking is reused). add = a manual correction of today's time in whole minutes, negative to subtract. switch ends this session's run (a normal end) and begins key in one call, keeping theatre and repo; booked is the new key's own (none = untimed), never the old one's; takeover names the holder of key. takeover = the id of a crashed session that holds the ticket, as given in the refusal; only the user decides that session is gone. attention plays the attention sound and shows a desktop notification with the message: use it whenever the user must act (a seal, a question, a blocker, a finished run). notify turns this session's sounds and desktop notifications on or off (on: true/false; without on it only reports the state); it wins over env STRATEGIUM_NOTIFY, which is off by default; set it only when the user asks. The user picks the alarm's channels with /strategium-config sound|toast on|off; attention reports the channels that fired. slices (slices: [{id, parallel, files, tier?, key?}]: the plan's squads; key is the ticket the squad works for, the run's own key or, today, a KEY (1-64 characters on one line) this session already claims, else ERROR before anything is stored; without key the squad belongs to the run's key, and status, the cockpit and the debrief name a squad's key only when it differs; tier is light, standard (default) or heavy, and the plugin runs that squad's battle-brothers on that tier's model, so name each task item after its squad id (with names on, after the name from the name action); parallel squads must not share a file; required before any battle-brother). A squad whose battle-brothers and veterans have all stopped (known when the task item's name is the squad id or its brief says build squad <id>, or when its name came from the name action) no longer counts: listing it again gives WARN lines before the result instead of an ERROR. No builder may start on files another running builder is changing. begin with archmagos: true marks the run for the Archmagos Dominus (false clears the mark; omitted keeps it); the plugin spawns one only when the setting is on, the run is marked and 2 librarians finished. begin with vox_silence: true silences the run (omitted keeps a begun-again run's or a takeover's mark, else the session's /strategium-config vox-silence setting, off by default; false clears it): every alarm of the run is silent (attention, ask, idle, seals, booking alerts; the clock and busy state are unchanged), its end plays one done, and begin and status print VOX SILENCE on. status ends with the archmagos, tiers, notify, sound, toast and names settings. redraft (no params) records the run's one redraft (in both plan paths; a second is refused) and sends the run back to Auspex; it makes the run's builder names obsolete. name (agent, squad?, again?) hands out the agent's lore name and answers NAME <name> or ERROR <reason>. It works only with names on (status shows NAMES on|off (<source>); /strategium-config names on|off|default or env STRATEGIUM_NAMES=1; off by default, and then it answers ERROR). agent is a roster agent; squad, a declared squad id, is required for battle-brother and veteran and refused for the other agents; again: true keeps a non-builder agent's persona; source (battle-brother and veteran only) is the name of a spawned builder of this run that is not corrupted: the new builder takes its surname. With names on, the name of every task item (and the label of an eval agent) must come from this action: a refusal says so, and slices adds a NAMES <squad>=<name>, ... line for the parallel squads. reuse (squad) lists up to 3 proven builders of this run that have ended and whose squad shares files, or a folder, with the squad (REUSE line, then a SEED line for the brief); it writes nothing. A task item or the call's context with a line Reuse: <agent id> that names a corrupted agent is blocked. rate (Captain only) stores your verdict on one agent of this run, by the agent id the task result shows: rating is proven, proven-regression (proven, but it added a new BLOCKING finding on the lines a penance touched) or corrupted (a reproduced BLOCKING finding, an apothecary survivor or fuzz crash, a red acceptance check, or a rule breach: a commit, git push, a gh write, or a write outside its worktree); evidence = 1-8 short items (finding IDs, the failing check, the breached rule); model and effort = what the agent ran on (the tier selector @task:medium is model @task, effort medium; effort default when none). Corrupted is final for that agent; with names on it also marks the squad's brother as fallen, provisionally: the squad falls at end unless a later builder replaces it. seal (lines: string[]) fills the cockpit's seal panel with the lines you are about to show for the seal that waits (its [seal] task in progress); the panel clears when that seal is granted. The plugin refuses librarian and archmagos spawns until a scout spawned after it has finished. On a run that spawned its archmagos, one more archmagos may be spawned. end writes the run's debrief (time per station, seals, squads, spawns) to <state dir>/debriefs and answers ENDED <key>, DEBRIEF <path> and summary lines; reported = {apothecary: {killed, survived, crashes}, review: {pass, fail, opened, fixed, not_reproduced}}: whole numbers from the agents' reports, shown only in the (reported) sections. report (date?) also ends with the TALLY and PROPOSE lines of <state dir>/tally.json (per model, effort and squad kind: proven, proven-regression, corrupted; PROPOSE names a heavier default tier for a kind whose tier keeps failing), or a WARN line when that file is unreadable; a report with a date shows none. end also adds the run's rated builders to <state dir>/tally.json and answers TALLY recorded <n> rating(s), or WARN TALLY not written: <reason>; nothing when no builder of a declared squad was rated.",
+			"Strategium run state and booking timer, one run per omp session (other sessions may run other tickets in parallel). Actions: begin (key, booked?, via?, spent?, theatre?, takeover?, archmagos?, vox_silence?), repo (repo), start (booked?), stop, add (minutes), status, report (date?), end (key?, takeover?, reported?), switch (key, booked?, via?, takeover?), attention (message), notify (on?), hold (key, booked?, via?, takeover?), slices (slices), redraft, name (agent, squad?, again?, source?), reuse (squad), rate (agent, rating, evidence, model, effort), seal (lines), signal (pct?, eta_min?, line?, blocked?; subagents only, your own cockpit row), record (text, note?; Captain only). booked is optional: without it the run is untimed, its time is counted but there are no 50/80/100 % alerts and no new shifts. via = {key, reason: parent booking|estimate}, only with booked, when the booking is not the key's own (the theatre's lookup); keys booked through the same parent share that booking's alerts; a booked without via drops it; a new day drops it. spent = minutes already worked on the key today that strategium has not tracked; they count toward the 50/80/100 % alerts. start resumes the run; start (or begin again) with booked makes an untimed run timed, and its minutes so far count toward the booking; on a new day it opens a new shift that counts from 0 (pass today's booked minutes; else the last booking is reused). add = a manual correction of today's time in whole minutes, negative to subtract. switch to a key this run holds (or back to the run's own key) moves the Captain's focus without ending the run, answers FOCUS and works while builders run; switch to any other key ends this session's run (a normal end) and begins key in one call, keeping theatre and repo; booked is the new key's own (none = untimed), never the old one's; takeover names the holder of key. hold claims another ticket for this run, with the same refusal and takeover as begin, per key, and its own booking for the day (booked, via; none = untimed), and answers HELD; slices then accepts that key on a squad. A held key counts only while an agent of one of its squads runs and the run's clock runs; the focus key counts like the run's key; stop, pause, idle, shutdown and end stop every key, end and shutdown release them, and booking alerts use the minutes split among the run's keys. takeover = the id of a crashed session that holds the ticket, as given in the refusal; only the user decides that session is gone. attention plays the attention sound and shows a desktop notification with the message: use it whenever the user must act (a seal, a question, a blocker, a finished run). notify turns this session's sounds and desktop notifications on or off (on: true/false; without on it only reports the state); it wins over env STRATEGIUM_NOTIFY, which is off by default; set it only when the user asks. The user picks the alarm's channels with /strategium-config sound|toast on|off; attention reports the channels that fired. slices (slices: [{id, parallel, files, tier?, key?}]: the plan's squads; key is the ticket the squad works for, the run's own key or a KEY (1-64 characters on one line) held with hold, else ERROR before anything is stored; without key the squad belongs to the run's key, and status, the cockpit and the debrief name a squad's key only when it differs; tier is light, standard (default) or heavy, and the plugin runs that squad's battle-brothers on that tier's model, so name each task item after its squad id (with names on, after the name from the name action); parallel squads must not share a file; required before any battle-brother). A squad whose battle-brothers and veterans have all stopped (known when the task item's name is the squad id or its brief says build squad <id>, or when its name came from the name action) no longer counts: listing it again gives WARN lines before the result instead of an ERROR. No builder may start on files another running builder is changing. begin with archmagos: true marks the run for the Archmagos Dominus (false clears the mark; omitted keeps it); the plugin spawns one only when the setting is on, the run is marked and 2 librarians finished. begin with vox_silence: true silences the run (omitted keeps a begun-again run's or a takeover's mark, else the session's /strategium-config vox-silence setting, off by default; false clears it): every alarm of the run is silent (attention, ask, idle, seals, booking alerts; the clock and busy state are unchanged), its end plays one done, and begin and status print VOX SILENCE on. status ends with the archmagos, tiers, notify, sound, toast and names settings. redraft (no params) records the run's one redraft (in both plan paths; a second is refused) and sends the run back to Auspex; it makes the run's builder names obsolete. name (agent, squad?, again?) hands out the agent's lore name and answers NAME <name> or ERROR <reason>. It works only with names on (status shows NAMES on|off (<source>); /strategium-config names on|off|default or env STRATEGIUM_NAMES=1; off by default, and then it answers ERROR). agent is a roster agent; squad, a declared squad id, is required for battle-brother and veteran and refused for the other agents; again: true keeps a non-builder agent's persona; source (battle-brother and veteran only) is the name of a spawned builder of this run that is not corrupted: the new builder takes its surname. With names on, the name of every task item (and the label of an eval agent) must come from this action: a refusal says so, and slices adds a NAMES <squad>=<name>, ... line for the parallel squads. reuse (squad) lists up to 3 proven builders of this run that have ended and whose squad shares files, or a folder, with the squad (REUSE line, then a SEED line for the brief); it writes nothing. A task item or the call's context with a line Reuse: <agent id> that names a corrupted agent is blocked. rate (Captain only) stores your verdict on one agent of this run, by the agent id the task result shows: rating is proven, proven-regression (proven, but it added a new BLOCKING finding on the lines a penance touched) or corrupted (a reproduced BLOCKING finding, an apothecary survivor or fuzz crash, a red acceptance check, or a rule breach: a commit, git push, a gh write, or a write outside its worktree); evidence = 1-8 short items (finding IDs, the failing check, the breached rule); model and effort = what the agent ran on (the tier selector @task:medium is model @task, effort medium; effort default when none). Corrupted is final for that agent; with names on it also marks the squad's brother as fallen, provisionally: the squad falls at end unless a later builder replaces it. seal (lines: string[]) fills the cockpit's seal panel with the lines you are about to show for the seal that waits (its [seal] task in progress); the panel clears when that seal is granted. The plugin refuses librarian and archmagos spawns until a scout spawned after it has finished. On a run that spawned its archmagos, one more archmagos may be spawned. end writes the run's debrief (time per station, seals, squads, spawns) to <state dir>/debriefs and answers ENDED <key>, DEBRIEF <path> and summary lines; reported = {apothecary: {killed, survived, crashes}, review: {pass, fail, opened, fixed, not_reproduced}}: whole numbers from the agents' reports, shown only in the (reported) sections. report (date?) also ends with the TALLY and PROPOSE lines of <state dir>/tally.json (per model, effort and squad kind: proven, proven-regression, corrupted; PROPOSE names a heavier default tier for a kind whose tier keeps failing), or a WARN line when that file is unreadable; a report with a date shows none. end also adds the run's rated builders to <state dir>/tally.json and answers TALLY recorded <n> rating(s), or WARN TALLY not written: <reason>; nothing when no builder of a declared squad was rated.",
 		parameters: schema,
 		async execute(_id, input, _signal, _onUpdate, ctx) {
 			if (ctx?.agent?.kind === "sub" && input.action !== "signal") return text("ERROR strategium tool is for the main session only");
@@ -2748,13 +2935,17 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						const run = ownRun(sid);
 						if (!run) throw new Error("no active run in this session; use begin");
 						spendIdle(run);
-						return text(`${shift(run, params.booked)}\n${statusLines()}`);
+						const resumed = shift(run, params.booked);
+						// The focus key runs again: reopen the keys whose agents still run.
+						followRun(readRun(sid) ?? run, sid, ctx);
+						return text(`${resumed}\n${statusLines()}`);
 					}
 					case "stop": {
 						const run = ownRun(sid);
 						if (run) spendIdle(run);
-						if (!run || !stopKey(run.key)) return text("IDLE");
-						return text(`STOPPED ${run.key} ${Math.floor(elapsedMin(load(today()), run.key, new Date()))} min`);
+						if (!run || !stopAll(run)) return text("IDLE");
+						const focus = focusOf(run);
+						return text(`STOPPED ${focus} ${Math.floor(elapsedMin(load(today()), focus, new Date()))} min`);
 					}
 					case "add": {
 						const run = ownRun(sid);
@@ -2841,7 +3032,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						);
 					}
 					case "status":
-						return text(`${fullStatus(sid, roots)}${squadKeyLines(ownRun(sid))}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
+						return text(`${fullStatus(sid, roots)}${squadKeyLines(ownRun(sid))}${heldLines(ownRun(sid))}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
 					case "report":
 						return text(report(params.date));
 					case "end":
@@ -2854,7 +3045,26 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						const via = cleanVia(params.via);
 						const old = ownRun(sid);
 						if (!old) return text("ERROR no run to switch from in this session");
-						if (key === old.key) return text(`ERROR ${key} is already this session's run`);
+						if (key === focusOf(old)) return text(`ERROR ${key} is already this session's run`);
+						if (keysOf(old).includes(key)) {
+							// A key this run holds (or the run's own): the Captain's focus moves and the run goes on; follow reopens or stops the other keys.
+							let next: Run = { ...old, focus: key === old.key ? undefined : key };
+							if (isOpen(focusOf(old)) || params.booked !== undefined) {
+								if (params.booked !== undefined) {
+									startKey(key, params.booked, undefined, false, via);
+									next = timedOf(next, key);
+								} else {
+									const started = startOwn(next, key);
+									next = started.run;
+									if (started.unbooked) notify(ctx, unbookedText(old, key), "warning");
+								}
+							}
+							// Written here, not through the hooks' wrapper: a failed write must reach the caller.
+							const f = follow(next, sid);
+							writeRun(f.run);
+							for (const k of f.unbooked) notify(ctx, unbookedText(f.run, k), "warning");
+							return text(`FOCUS ${key}\n${statusLines()}`);
+						}
 						if (Object.keys(old.agents ?? {}).length) return text(`ERROR ${old.key} still has builders (battle-brothers, veterans) running: wait for them or end the run first`);
 						// Claim first: a refused key leaves the old run running, and no session can take it between the two halves.
 						claim(stateDir(), key, sid, params.takeover);
@@ -2897,16 +3107,58 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						if (params.on !== undefined) notifyBySession.set(sid, params.on);
 						return text(`NOTIFY ${notifyState(sid)}`);
 					}
+					case "hold": {
+						const run = ownRun(sid);
+						if (!run) return text("ERROR no active run in this session");
+						const key = params.key;
+						if (!key) throw new Error("hold needs key");
+						// Every check comes before the claim and any write.
+						if (key === run.key) return text(`ERROR ${key} is this run's own key`);
+						if (!isKey(key)) return text("ERROR bad key: 1-64 characters on one line");
+						const bad = viaError(params.via, params.booked);
+						if (bad) return text(bad);
+						const ours = holds(stateDir(), key, sid);
+						claim(stateDir(), key, sid, params.takeover);
+						try {
+							closeHolders(sid, key);
+							const via = cleanVia(params.via);
+							const prev = entryOf(run, key);
+							let entry: Held;
+							let line: string;
+							if (params.booked !== undefined) {
+								// An open key is re-booked now; a closed one books at its first start.
+								if (isOpen(key)) {
+									startKey(key, params.booked, undefined, false, via);
+									entry = {};
+								} else entry = { booked: params.booked, day: path.basename(today(), ".jsonl"), ...(via ? { via } : {}) };
+								line = `HELD ${key} booked ${params.booked} min${via ? ` via ${via.key} (${via.reason})` : ""}`;
+							} else if (prev) {
+								entry = prev;
+								line = `HELD ${key} booking kept`;
+							} else {
+								entry = { untimed: true };
+								line = `HELD ${key} untimed`;
+							}
+							const f = follow({ ...run, held: { ...run.held, [key]: entry } }, sid);
+							writeRun(f.run);
+							for (const k of f.unbooked) notify(ctx, unbookedText(f.run, k), "warning");
+							return text(line);
+						} catch (err) {
+							// The key is not in the run file: a claim this call took must not stay behind.
+							if (!ours) release(stateDir(), key, sid);
+							throw err;
+						}
+					}
 					case "slices": {
 						const run = ownRun(sid);
 						if (!run) return text("ERROR no active run in this session");
 						const slices: Slice[] = params.slices ?? [];
 						const stopped = run.stopped ?? [];
-						// A squad key must be a valid KEY and, unless it is the run's own, one this session already claims (the claim file this session owns). Nothing else claims keys for squads yet. Refused before any effect.
+						// A squad key must be a valid KEY and, unless it is the run's own, one the run holds (hold). Refused before any effect.
 						for (const s of slices) {
 							if (s.key === undefined || s.key === run.key) continue;
 							if (!isKey(s.key)) return text(`ERROR bad key on squad ${s.id}: 1-64 characters on one line`);
-							if (!holds(stateDir(), s.key, sid)) return text(`ERROR squad ${s.id} key ${s.key} is not held by this session: today only the run's key (${run.key}) or a key this session already claims`);
+							if (!Object.hasOwn(run.held ?? {}, s.key)) return text(`ERROR squad ${s.id} key ${s.key} is not held by this run: call strategium hold with key ${s.key} first`);
 						}
 						// Warnings come first, so the user reads them even when the list is refused.
 						const lines = sliceWarnings(slices, stopped).map(w => `WARN ${w}`);
@@ -3093,7 +3345,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	subcommand("pause", "Stop this session's Strategium clock", (_arg, ctx, sid) => {
 		const run = ownRun(sid);
 		if (run) spendIdle(run);
-		notify(ctx, `Strategium paused (${run && stopKey(run.key) ? run.key : "idle"}).`, "info");
+		notify(ctx, `Strategium paused (${run && stopAll(run) ? focusOf(run) : "idle"}).`, "info");
 	});
 
 	subcommand("resume", "Continue this session's Strategium run; on a new day pass today's booked minutes", (arg, ctx, sid) => {
@@ -3104,15 +3356,17 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		if (bk !== undefined && !(Number.isInteger(bk) && bk > 0))
 			throw new Error("resume takes the booked minutes as a whole number, e.g. /strategium-resume 240");
 		try {
-			notify(ctx, end(up(shift(run, bk))));
+			const resumed = shift(run, bk);
+			followRun(readRun(sid) ?? run, sid, ctx);
+			notify(ctx, end(up(resumed)));
 		} catch (err) {
 			if (!(err instanceof NewShift)) throw err;
 			const theatreName = resolveTheatre(run.theatre, roots);
 			const skill = theatreName.skill ?? `strategium-${theatreName.name}`;
 			pi.sendUserMessage(
 				run.theatre === "none"
-					? `New Strategium shift for ${run.key}: ask me today's booked minutes, then call strategium start with booked.`
-					: `New Strategium shift for ${run.key}: read today's booked minutes for it as skill://${skill} Muster says (including what to do when it is not booked today), then call strategium start with booked. If I already worked on it today before this, propose those minutes as Muster does and record them with strategium add after my OK.`,
+					? `New Strategium shift for ${focusOf(run)}: ask me today's booked minutes, then call strategium start with booked.`
+					: `New Strategium shift for ${focusOf(run)}: read today's booked minutes for it as skill://${skill} Muster says (including what to do when it is not booked today), then call strategium start with booked. If I already worked on it today before this, propose those minutes as Muster does and record them with strategium add after my OK.`,
 			);
 		}
 	});
@@ -3328,9 +3582,11 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			if (moved) {
 				try {
 					claim(stateDir(), moved.key, sid, prevSid);
+					// The held keys move too (one that cannot be claimed leaves the run).
+					const handed = adopt(moved, sid, prevSid);
 					// omp cancelled the old session's background agents: none runs any more.
 					// The old session's station is not where the fresh one starts.
-					writeRun(settle({ ...moved, sid, where: undefined }, {}, Object.values(moved.agents ?? {})));
+					writeRun(follow(settle({ ...handed, sid, where: undefined }, {}, Object.values(moved.agents ?? {})), sid).run);
 					// The cockpit in memory is the moved run's: the next draw saves it under the new sid.
 					if (cockpit.key === moved.key) {
 						cockpit.dirty = true;
@@ -3385,8 +3641,15 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			// as a freeze. The mark is spent on every path.
 			if (held) {
 				const resume = died || own.closedBy === "shutdown";
-				if (own.closedBy) writeRun({ ...own, closedBy: undefined });
-				if (resume) resumeOrWarn(own, sid, ctx);
+				// A held key another session took meanwhile leaves the run. Agents do not survive the close: a run with held keys settles its recorded builders as stopped.
+				let cur = own;
+				if (own.held) {
+					cur = adopt(own, sid);
+					for (const k of Object.keys(own.held)) if (!cur.held || !Object.hasOwn(cur.held, k)) notify(ctx, `${k} is held by another session now; it left this run.`, "warning");
+					cur = settle(cur, {}, Object.values(cur.agents ?? {}));
+				}
+				if (JSON.stringify({ ...cur, closedBy: undefined }) !== JSON.stringify(own)) writeRun({ ...cur, closedBy: undefined });
+				if (resume) resumeOrWarn(cur, sid, ctx);
 			}
 		}
 		// Before the first tick, so its draw never overwrites the saved state with an empty one.
@@ -3430,7 +3693,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		const run = ownRun(sidOf(ctx));
 		if (run?.idle) {
 			writeRun({ ...run, idle: undefined });
-			if (!isOpen(run.key)) {
+			if (!isOpen(focusOf(run))) {
 				const resumed = resumeOrWarn(run, sidOf(ctx), ctx);
 				if (resumed) notify(ctx, end(up(resumed)));
 			}
@@ -3488,8 +3751,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		const run = ownRun(sid);
 		if (!run) return;
 		// Marked on the run, not read from a day file: a reload after midnight resumes too. A run the user had stopped is not marked.
-		const stopped = stopKey(run.key, "shutdown");
-		release(stateDir(), run.key, sid);
+		const stopped = stopAll(run, "shutdown");
+		for (const k of keysOf(run)) release(stateDir(), k, sid);
 		if (stopped) writeRun({ ...run, closedBy: "shutdown" });
 	});
 
@@ -3589,6 +3852,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			if (naming.on) for (const j of ends) next = setEnded(next, run.agents![j.id].id, outcomeOf(j.status));
 		}
 		if (next !== run) writeRun(next);
+		followRun(next, sidOf(ctx), ctx);
 	});
 
 	// A task result gives the id the host allocated to each item, with its index in the call. A builder's id is bound to the
@@ -3637,6 +3901,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		if (tracked) next = { ...next, librarians };
 		if (scouted) next = { ...next, scouts };
 		if (next !== run) writeRun(next);
+		followRun(next, sidOf(ctx), ctx);
 	});
 
 	// The Captain's own gh pr merge / glab mr merge that came back clean: the run was merged (the Laurel needs it).

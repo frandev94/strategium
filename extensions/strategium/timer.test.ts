@@ -22,6 +22,7 @@ import {
 	overlaps,
 	poolOf,
 	safeName,
+	shareMin,
 	splitMin,
 	release,
 	viaOf,
@@ -712,5 +713,58 @@ describe("poolOf: who joins a group", () => {
 			{ ts: t(0), event: "start", key: "B", booked: 10, via: pb, prior: 0.2 },
 		];
 		expect(poolOf(evs, "A", at(0))?.el).toBe(0.3);
+	});
+});
+
+describe("split among a run's keys (#181)", () => {
+	const both: Ev[] = [
+		{ ts: t(0), event: "start", key: "A", booked: 60 },
+		{ ts: t(0), event: "start", key: "B" },
+	];
+	test("alerts on the minutes split with the other key of the run", () => {
+		expect(dueAlert(both, "A", at(60), ["A", "B"])).toBe(50);
+	});
+	test("without among the alert and shareMin are the unsplit ones", () => {
+		expect(dueAlert(both, "A", at(60))).toBe(100);
+		const evs: Ev[] = [
+			{ ts: t(0), event: "start", key: "A", booked: 60, prior: 10 },
+			{ ts: t(5), event: "adjust", key: "A", prior: -3 },
+			{ ts: t(20), event: "stop", key: "A" },
+			{ ts: t(30), event: "start", key: "A" },
+		];
+		expect(shareMin(evs, "A", at(40), ["A"])).toBe(elapsedMin(evs, "A", at(40)));
+		expect(shareMin(evs, "A", at(40), [])).toBe(elapsedMin(evs, "A", at(40)));
+		expect(dueAlert(evs, "A", at(40), ["A"])).toBe(dueAlert(evs, "A", at(40)));
+	});
+	test("a pool shares its overlap with an unpooled key of the run", () => {
+		const evs: Ev[] = [
+			{ ts: t(0), event: "start", key: "A", booked: 60, via: pb },
+			{ ts: t(0), event: "start", key: "X" },
+			{ ts: t(30), event: "stop", key: "A" },
+			{ ts: t(30), event: "stop", key: "X" },
+			{ ts: t(30), event: "start", key: "C", booked: 60, via: pb },
+			{ ts: t(60), event: "stop", key: "C" },
+		];
+		expect(poolOf(evs, "A", at(60))?.el).toBe(60);
+		expect(poolOf(evs, "A", at(60), ["A", "C", "X"])?.el).toBe(45);
+	});
+	test("shareMin adds the key's prior to its split span", () => {
+		const evs: Ev[] = [
+			{ ts: t(0), event: "start", key: "A", booked: 60, prior: 10 },
+			{ ts: t(0), event: "start", key: "B" },
+			{ ts: t(60), event: "stop", key: "B" },
+		];
+		expect(shareMin(evs, "A", at(60), ["A", "B"])).toBe(40);
+		expect(shareMin(evs, "B", at(60), ["A", "B"])).toBe(30);
+	});
+	test("the shares of a run's keys never exceed their wall time", () => {
+		const evs: Ev[] = [
+			{ ts: t(0), event: "start", key: "A" },
+			{ ts: t(10), event: "start", key: "B" },
+			{ ts: t(40), event: "stop", key: "A" },
+			{ ts: t(50), event: "stop", key: "B" },
+		];
+		const sum = shareMin(evs, "A", at(60), ["A", "B"]) + shareMin(evs, "B", at(60), ["A", "B"]);
+		expect(sum).toBe(50);
 	});
 });
