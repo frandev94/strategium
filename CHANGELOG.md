@@ -1,3 +1,10 @@
+## [0.2.72] - 2026-11-28
+
+### 📚 Documentation
+
+- Illumination fills the gaps of the issue after seal Plan
+- *(theatre)* A byte-safe Strategium notes write
+- *(theatre)* Strategium notes survive a web edit and never exit the shell
 ## [0.2.71] - 2026-11-28
 
 ### 🚀 Features
