@@ -64,6 +64,26 @@ The local clone is the cwd's repo or a path the user gives; never clone without 
   - links to other repos' issues written as `owner/repo#n`.
 - Images for a PR or comment: `--attach <file>` on `gh pr create`, `gh pr comment` or `gh issue comment`; never push them to a branch.
 
+## Strategium notes
+When the approved plan's Spec has `Ticket gaps:`, add a `## Strategium notes` block (the proposed criteria and `Out of scope`, as shown at seal Plan) to the end of the issue body. Only after the Plan OK, with the "GitHub updates before the MR seal" checkbox checked, `viewerPermission` WRITE or above and not in degraded mode; otherwise write nothing and keep the block in the muster file. Never rewrite the author's text: the block lives between two fixed markers, so a later run replaces only that block. The theatre strips HTML comments when it reads a ticket for the user; keep the markers when editing. No `### Repro` section, no comment.
+```
+gh issue view <n> -R github.com/OWNER/REPO --json body --jq .body > "$TMP/body.md"
+# drop a previous block (markers included), keep everything else as it is
+sed '/<!-- strategium-notes:start -->/,/<!-- strategium-notes:end -->/d' "$TMP/body.md" > "$TMP/new.md"
+cat >> "$TMP/new.md" <<'GH_<random>'
+
+<!-- strategium-notes:start -->
+## Strategium notes
+### Proposed criteria
+- [ ] …
+### Out of scope
+- …
+<!-- strategium-notes:end -->
+GH_<random>
+gh issue edit <n> -R github.com/OWNER/REPO --body-file "$TMP/new.md"
+```
+`$TMP` is a scratch directory outside the repo. Read the body again right before writing (it may have changed since Muster): text outside the markers must stay identical to what was read. `--body-file` replaces the whole body.
+
 ## Records
 Only when the "GitHub updates before the MR seal" checkbox or the MR seal was granted. No time-report comment. At Debrief add the run's minutes (the KEY's TOTAL from `strategium report`, never other keys) to `Spent (min)`, old value + the run's minutes; re-read the old value right before writing (it may have changed since Muster):
 - issue field: `gh api -X POST -H "X-GitHub-Api-Version: 2026-03-10" repos/OWNER/REPO/issues/N/issue-field-values --input - <<'GH_<random>'` with `{"issue_field_values":[{"field_id":<id>,"value":<old + run minutes>}]}` in the heredoc; a failed write → tell the user the minutes, post nothing extra, no other field;
@@ -76,7 +96,7 @@ Only when the "GitHub updates before the MR seal" checkbox or the MR seal was gr
 Never close the issue: the merge closes it.
 
 ## House rules
-- Send nothing to GitHub without the "GitHub updates before the MR seal" checkbox, the MR seal, the create `ask` in Muster, the vox log comments (Vox Silence), the Split sizing answer in the Orders `ask` (sub-issues) or the relationships that create `ask` covers (blocked-by, sub-issue links); the merge also needs the `Review & merge` seal.
+- Send nothing to GitHub without the "GitHub updates before the MR seal" checkbox, the MR seal, the create `ask` in Muster, the vox log comments (Vox Silence), the Split sizing answer in the Orders `ask` (sub-issues), the relationships that create `ask` covers (blocked-by, sub-issue links) or the Strategium notes block after the Plan OK (it edits only the issue body between its markers); the merge also needs the `Review & merge` seal.
 - The run's only issue comment is the PR summary comment, with one exception: under Vox Silence (status `VOX SILENCE on`, strategium skill) the vox log is one more comment per station; create each station's comment at its first decision and keep its id in the muster file, then edit it in place as decisions pile up. Create it: `gh issue comment <n> -R github.com/OWNER/REPO -F - <<'GH_<random>'` (the returned URL ends in `#issuecomment-<id>`). Every later decision rewrites the whole body, read first (`gh api repos/OWNER/REPO/issues/comments/<id> --jq .body`): `gh api -X PATCH repos/OWNER/REPO/issues/comments/<id> -F body=@- <<'GH_<random>'`. Prefer the id to `gh issue comment --edit-last`, which edits the last comment of the user and so hits the wrong one once another comment lands. Each entry: a heading naming the station, then Question, Options, Pick, Why, in plain professional text. Like every other comment, neither carries the run's KEY, "Strategium run", squad or agent names, or seals.
 - Under Vox Silence the seals are recorded by the Captain: the Plan seal posts the plan in a collapsed `<details>` marked self-approved (a high-risk plan stands down with it posted); the UI seal attaches the screenshots (`gh issue comment <n> --attach './shot.png#alt'` or `gh pr comment`); the MR seal opens the PR as a draft and leaves it so, the ticket stays In Progress (no In Review move), and the last line of the Extraction station's vox log comment reads `Vox silence: done, awaiting review` or `Vox silence: stood down: <reason>`. The "GitHub updates before the MR seal" checkbox is always checked (In Progress is set at Muster, before any builder launches); the Board check at Records only lists a Status mismatch and never writes it. The guard refuses, among others: `gh pr ready`/`gh pr merge` (and `glab`), issue close/reopen, `gh auth refresh`, force-push, a push to `main`/`master`, Project status writes once builders have launched, and the same through `gh api`, a piped or heredoc-fed shell or nested shells. A stand down commits and pushes the work in progress on the run's branch, posts the open items on the ticket and runs `strategium end`.
 - Never change Project workflows; only tell the user.
