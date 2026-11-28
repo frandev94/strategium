@@ -18,6 +18,7 @@ type SliceIn = { id: string; parallel?: boolean; files?: string[]; tier?: string
 export type ViewInput = {
 	nav?: Nav;
 	key: string;
+	voxSilence?: true; // the run is under Vox Silence: its header carries the volume-off marker
 	untimed?: true;
 	deployed?: Map<string, Deployed>; // agent id (eval-<role>-<n> for an eval spawn without spawnKey) → what the host deployed, kept by index.ts
 	phases?: Phase[];
@@ -354,11 +355,12 @@ export const icons = (nf: boolean) =>
 				sonic: `${AGENTS.sonic} `,
 				task: `${AGENTS.task} `,
 				seal: "\u{f051f} ",
+				silence: "\u{f0581} ", // md-volume_off
 				back: "\u{f054c} ",
 				sealOn: `${AGENTS.seal} `,
 				sealWait: "\u{f051f} ",
 			}
-		: { captain: "☩", scout: "", librarian: "", brother: "†", veteran: "‡", apothecary: "", inquisitor: "", securityReviewer: "", sonic: "", task: "", seal: "◷", back: "↶", sealOn: "✠", sealWait: "○" };
+		: { captain: "☩", scout: "", librarian: "", brother: "†", veteran: "‡", apothecary: "", inquisitor: "", securityReviewer: "", sonic: "", task: "", seal: "◷", back: "↶", sealOn: "✠", sealWait: "○", silence: "⊘ " };
 
 /** Honour badges next to a squad's builder: plain glyphs one cell wide, never emoji. Nerd Font: md-seal_variant, md-circle_double, md-crown, md-cross_celtic (codepoints checked in the Nerd Fonts glyphnames.json; a cross, not the shield of a rank). */
 export const BADGES = (nf: boolean) =>
@@ -578,7 +580,7 @@ export function cockpitView(input: ViewInput) {
 
 	const servoSkull = input.servoSkull && { title: `SERVO-SKULL · ${oneLine(input.servoSkull.station)}${input.servoSkull.at !== undefined && input.now !== undefined ? ` · ${span(minutes(input.now - input.servoSkull.at))}` : ""}`, text: oneLine(input.servoSkull.text), dim: input.servoSkull.dim };
 
-	return { key: clean(input.key), status: input.status, ic, clock, servoSkull, seals: sealsFrom(phases).map(s => ({ ...s, id: clean(s.id) })), station, panel, sealIds, boxes, chronicle, items, stations: { shown: at, active, count: phases.length }, nav, detail };
+	return { key: clean(input.key), silence: input.voxSilence ? ic.silence : undefined, status: input.status, ic, clock, servoSkull, seals: sealsFrom(phases).map(s => ({ ...s, id: clean(s.id) })), station, panel, sealIds, boxes, chronicle, items, stations: { shown: at, active, count: phases.length }, nav, detail };
 }
 
 /** A cursor move or a station browse, as `navigate` takes them. */
@@ -951,7 +953,7 @@ function cockpitLines(view: View, width: number, frame: number, pal: Palette, he
 		const ind = (b: Box) => b.lines.map((l, i) => (i === b.sel ? `${paint(pal.gold, "▸")} ${selected(l, width - 2)}` : `  ${l}`));
 		const si = view.chronicle.findIndex(e => e.id === sel);
 		const head = [
-			`${paint(pal.gold, "✠ STRATEGIUM")} · ${paint(pal.parchment, view.key)}`,
+			`${paint(pal.gold, "✠ STRATEGIUM")} · ${view.silence ?? ""}${paint(pal.parchment, view.key)}`,
 			clockText(view.clock, pal, false),
 			...statusText(view.status, pal, frame),
 			...(view.seals.length ? [`${paint(pal.gold, "SEALS")} ${sealsText(view.seals, pal, view.ic)}`] : []),
@@ -987,8 +989,9 @@ function cockpitLines(view: View, width: number, frame: number, pal: Palette, he
 	const head = [...clockRow, ...statusText(view.status, pal, frame).map((l, k) => row(` ${l}`, 0x110 + k))];
 
 	const lead = "╔═ ✠ STRATEGIUM ── COGITATOR ";
-	const key = fit(view.key, Math.max(1, width - Bun.stringWidth(lead) - 5));
-	const top = `${lead}${run(rc, "═", Math.max(0, width - Bun.stringWidth(lead) - Bun.stringWidth(key) - 4), 0, true)} ${key} ═╗`;
+	const mark = view.silence ?? "";
+	const key = fit(view.key, Math.max(1, width - Bun.stringWidth(lead) - 5 - Bun.stringWidth(mark)));
+	const top = `${lead}${run(rc, "═", Math.max(0, width - Bun.stringWidth(lead) - Bun.stringWidth(mark) - Bun.stringWidth(key) - 4), 0, true)} ${mark}${key} ═╗`;
 	const title = fit(station, inner - 4); // keeps at least one cell of rule
 	const cols = Math.max(1, Math.min(view.boxes.length, Math.floor((inner - 1) / 27)));
 

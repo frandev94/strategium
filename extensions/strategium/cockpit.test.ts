@@ -3440,3 +3440,30 @@ describe("renderDebrief", () => {
 		for (const r of renderDebrief("K-1", SUMMARY, 72, TRUE)) expect(r).not.toContain("\x1b[48;");
 	});
 });
+
+describe("vox silence marker", () => {
+	const MARK = "\u{f0581}";
+	test.each([100, 60])("a silenced run shows one volume-off glyph with the key at width %p", width => {
+		const top = (over: Partial<ViewInput>) => text({ glyphs: true, ...over }, width).split("\n").find(l => l.includes("K-1"))!;
+		expect(top({ voxSilence: true })).toContain(`${MARK} `);
+		expect(top({ voxSilence: true }).split(MARK)).toHaveLength(2);
+		expect(top({})).not.toContain(MARK);
+	});
+	test("without Nerd Font glyphs it is a plain symbol, never an emoji", () => {
+		const top = text({ voxSilence: true }).split("\n").find(l => l.includes("K-1"))!;
+		expect(top).toContain("⊘ K-1");
+		expect(top).not.toContain(MARK);
+	});
+	test("the marker never widens a row past the overlay width and the top row still closes with its corner", () => {
+		const key = "K-".padEnd(80, "x");
+		for (const width of [100, 72]) {
+			const rows = renderCockpit(cockpitView(input({ voxSilence: true, glyphs: true, key })), width, 0, TRUE).map(plain);
+			for (const l of rows) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(width);
+			expect(rows[0].endsWith(" ═╗")).toBe(true);
+		}
+	});
+	test("the narrow header puts the marker before the key, like the wide one", () => {
+		const rows = renderCockpit(cockpitView(input({ voxSilence: true, glyphs: true, key: "K-".padEnd(80, "x") })), 40, 0, TRUE).map(plain);
+		expect(rows[0]).toContain(`✠ STRATEGIUM · ${MARK} K-`);
+	});
+});
