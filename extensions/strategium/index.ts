@@ -3408,6 +3408,11 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		if (ctx?.agent?.kind === "sub") return;
 		const run = ownRun(sidOf(ctx));
 		const name = e.toolName.replace(/^_+/, "");
+		// Vox Silence: the user is away, so the dialog never opens and nothing sounds; the Captain takes the preselected answer and records it.
+		if (name === "ask" && run?.voxSilence) {
+			const where = run.theatre !== "none" ? `the one comment of this station on the ticket, edited in place (create it at the first decision, then edit it as decisions pile up)` : `the \`## Vox log\` section of local://${run.key}-muster.md`;
+			return { block: true, reason: `Strategium: Vox Silence is on, so the user is away and this ask is refused. Take the preselected (conservative) answer of this ask, record the question, the options, your pick and why in ${where}, then go on, unless the skill marks it as needing the user's explicit consent: then record it and stand down. One vox log per run; never wait for the user.` };
+		}
 		// omp hands the keys of a dialog opened while the cockpit is up to the cockpit, then focus to the editor: close it before the dialog mounts.
 		if (name === "ask") cockpit.close?.();
 		// A question to the user during a run needs them at the keyboard, wherever they are.

@@ -11880,6 +11880,42 @@ describe("vox silence", () => {
 		ask(plain);
 		expect(alarmLines()).toEqual(["attention|K-2: your answer is needed"]);
 	});
+	// Step 2 of #38 (#183): under silence the Captain decides, so an ask is refused and the refusal says where the decision is recorded.
+	const askResult = (s: ReturnType<typeof setup>, ctx: unknown = s.ctx) => s.handlers.tool_call.map(h => h({ toolName: "ask", input: {} }, ctx)).find(r => r) as { block?: boolean; reason?: string } | undefined;
+
+	test("under silence the ask is refused: no alarm, and the reason names the comment of the station when a theatre is set", async () => {
+		const s = setup();
+		await s.sub("config", "vox-silence on");
+		await s.call({ action: "begin", key: "K-1", theatre: "github" });
+		const r = askResult(s)!;
+		expect(r.block).toBe(true);
+		expect(r.reason).toContain("Vox Silence is on");
+		expect(r.reason).toContain("preselected");
+		expect(r.reason).toContain("comment");
+		expect(r.reason).toContain("edited in place");
+		expect(r.reason).toContain("unless the skill marks it as needing the user's explicit consent: then record it and stand down");
+		expect(alarm.calls).toEqual([]);
+	});
+
+	test("under silence with no theatre the reason names ## Vox log in the muster file", async () => {
+		const s = setup();
+		await s.sub("config", "vox-silence on");
+		await s.call({ action: "begin", key: "K-1", theatre: "none" });
+		const r = askResult(s)!;
+		expect(r.block).toBe(true);
+		expect(r.reason).toContain("## Vox log");
+		expect(r.reason).toContain("local://K-1-muster.md");
+		expect(alarm.calls).toEqual([]);
+	});
+
+	test("without silence the ask goes through and alarms; a subagent's ask is left alone under silence", async () => {
+		const plain = setup();
+		await plain.call({ action: "begin", key: "K-2" });
+		expect(askResult(plain)).toBeUndefined();
+		expect(alarmLines()).toEqual(["attention|K-2: your answer is needed"]);
+		const s = await quiet(setup("sess-0002"));
+		expect(askResult(s, { ...(s.ctx as object), agent: { kind: "sub" } })).toBeUndefined();
+	});
 
 	test("end gives one done alarm in place of the theme, and none with notify off", async () => {
 		const s = await quiet(setup());
