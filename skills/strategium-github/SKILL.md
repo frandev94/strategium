@@ -67,14 +67,13 @@ The local clone is the cwd's repo or a path the user gives; never clone without 
 ## Strategium notes
 When the approved plan's Spec has `Ticket gaps:`, add a `## Strategium notes` block (the proposed criteria and `Out of scope`, as shown at seal Plan) to the end of the issue body. Only after the Plan OK, with the "GitHub updates before the MR seal" checkbox checked, `viewerPermission` WRITE or above and not in degraded mode; otherwise write nothing and keep the block in the muster file. In omp plan mode it happens at Deployment of the fresh session, like the other writes. Never rewrite the author's text: the block sits at the very end between two fixed markers, each alone on its line, so a later run replaces only that block. The theatre strips HTML comments when it reads a ticket for the user; keep the markers when editing. In a later run the block's `### Proposed criteria` count as the issue's criteria (already approved). No `### Repro` section, no comment.
 ```
-gh issue view <n> -R github.com/OWNER/REPO --json body > "$TMP/issue.json"
-jq -j .body "$TMP/issue.json" > "$TMP/body.md"
-# drop a previous block, only when it is the very end of the body (byte-safe: CRLF and a missing final newline stay)
-perl -0777 -pe 'BEGIN{binmode STDIN;binmode STDOUT} s/\n\n<!-- strategium-notes:start -->\n(?:(?!<!-- strategium-notes:start -->).)*\n<!-- strategium-notes:end -->\n\z//s' < "$TMP/body.md" > "$TMP/new.md"
-# the stripped text must be a prefix of the body, else stop
-head -c "$(wc -c < "$TMP/new.md")" "$TMP/body.md" | cmp -s - "$TMP/new.md" || exit 1
-printf '\n\n' >> "$TMP/new.md"
-cat >> "$TMP/new.md" <<'GH_<random>'
+gh issue view <n> -R github.com/OWNER/REPO --json body --template '{{.body}}' > "$TMP/body.md"
+# drop a previous block, only when it is the very end of the body (byte-safe: CRLF, a body the author re-saved on the web, and a missing final newline all stay)
+perl -0777 -pe 'BEGIN{binmode STDIN;binmode STDOUT} s/\r?\n\r?\n<!-- strategium-notes:start -->\r?\n(?:(?!<!-- strategium-notes:start -->).)*\r?\n<!-- strategium-notes:end -->(?:\r?\n)?\z//s' < "$TMP/body.md" > "$TMP/new.md"
+# stop when the stripped text is not a prefix of the body, or a start-marker line is still there (the block was moved or edited)
+if head -c "$(wc -c < "$TMP/new.md")" "$TMP/body.md" | cmp -s - "$TMP/new.md" && ! grep -q '^<!-- strategium-notes:start -->' "$TMP/new.md"; then
+  printf '\n\n' >> "$TMP/new.md"
+  cat >> "$TMP/new.md" <<'GH_<random>'
 <!-- strategium-notes:start -->
 ## Strategium notes
 ### Proposed criteria
@@ -83,9 +82,12 @@ cat >> "$TMP/new.md" <<'GH_<random>'
 - …
 <!-- strategium-notes:end -->
 GH_<random>
-gh issue edit <n> -R github.com/OWNER/REPO --body-file "$TMP/new.md"
+  gh issue edit <n> -R github.com/OWNER/REPO --body-file "$TMP/new.md"
+else
+  echo "author text would change, or the block was moved or edited: stop"; false
+fi
 ```
-`$TMP` is a scratch directory outside the repo. Read the body again right before writing (it may have changed since Muster). Text outside the block stays byte-identical; a marker quoted in the author's text, on one line with other text, or in a code fence is not a block and is never stripped. `--body-file` replaces the whole body.
+`$TMP` is a scratch directory outside the repo; never `exit` (the shell persists). The `--template '{{.body}}'` read gives the exact bytes of the body (`gh issue view --help`: `-t, --template string`). Read the body again right before writing (it may have changed since Muster). Text outside the block stays byte-identical. When the check stops, nothing is written: tell the user the block was moved or edited (or the author's text would change), and show the block in chat instead. A start marker quoted by the author on a line of its own counts the same way.
 
 ## Records
 Only when the "GitHub updates before the MR seal" checkbox or the MR seal was granted. No time-report comment. At Debrief add the run's minutes (the KEY's TOTAL from `strategium report`, never other keys) to `Spent (min)`, old value + the run's minutes; re-read the old value right before writing (it may have changed since Muster):
