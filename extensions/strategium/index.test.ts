@@ -11893,6 +11893,7 @@ describe("vox silence", () => {
 		expect(r.reason).toContain("preselected");
 		expect(r.reason).toContain("comment");
 		expect(r.reason).toContain("edited in place");
+		expect(r.reason).toContain("unless the skill marks it as needing the user's explicit consent: then record it and stand down");
 		expect(alarm.calls).toEqual([]);
 	});
 
