@@ -1311,6 +1311,21 @@ describe("the Captain's limits", () => {
 		expect(s.activeTools()).toContain("edit");
 	});
 
+	test("Vox Silence refuses the Captain's gh pr merge, repo or not; a plain run is unchanged (#184)", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1" });
+		expect(toolCall(s, "bash", { command: "gh pr merge 5 --merge" })).toBeUndefined();
+		await s.call({ action: "end" });
+		await s.call({ action: "begin", key: "K-2", vox_silence: true });
+		const verdict = toolCall(s, "bash", { command: "gh pr merge 5 --merge" });
+		expect(verdict?.block).toBe(true);
+		expect(verdict?.reason).toContain("Vox Silence");
+		expect(toolCall(s, "bash", { command: "gh pr create --draft --title t" })).toBeUndefined();
+		await s.call({ action: "repo", repo: s.dir });
+		expect(toolCall(s, "bash", { command: "gh pr ready 5" })?.reason).toContain("Vox Silence");
+		expect(toolCall(s, "bash", { command: "git push origin feat/x" })).toBeUndefined();
+	});
+
 	test("the edit guard blocks a repo edit even when edit is active again", async () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });

@@ -334,3 +334,53 @@ describe("git with many global options (#102)", () => {
 		"blocks %s", cmd => expect(bashBlock(cmd)).toContain(WRITE_MSG));
 	test("a plain git with options stays allowed", () => expect(bashBlock("git -C x log")).toBeUndefined());
 });
+
+// Vox Silence (#184): the user is away, so the Captain's own bash may not do what only the user decides.
+describe("Vox Silence guard (#184)", () => {
+	const VOX = "Vox Silence";
+	const vox = { launched: false };
+	const late = { launched: true };
+	const refused = [
+		"gh pr ready 5", "gh pr ready", "gh pr merge 5 --merge --delete-branch", "gh pr merge", "gh -R o/r pr merge 5", "gh pr merge 5 -R o/r", "gh pr -R o/r ready 5", "gh --repo=o/r pr ready", '"gh" "pr" "merge" 5',
+		"glab mr merge 5", "glab mr update 5 --ready", "glab mr update --ready=true 5", "glab -R o/r mr merge 5", "/usr/bin/gh pr merge 1", "C:\\tools\\gh.exe pr ready 1", "GH_TOKEN=x gh pr merge 1", "env -u A gh pr merge 1", "sudo gh pr ready",
+		"cd x && gh pr merge 1", "echo a; gh pr ready 1", "true | gh pr merge 1", "(gh pr merge 1)", "echo $(gh pr merge 1)", "if x; then gh pr merge 1; fi", "gh pr create\ngh pr ready 1",
+		"bash -c 'gh pr merge 1'", 'sh -c "cd x; gh pr ready 1"', "gh pr merge 1 <<EOF\nbody\nEOF",
+		"gh issue close 4", "gh issue reopen 4", "glab issue close 4", "gh -R o/r issue close 4", "gh auth refresh -s project", "gh auth refresh",
+		"git push --force", "git push -f origin x", "git push --force-with-lease origin x", "git push --force-if-includes", "git push -uf origin x", "git push --mirror", "git push origin +feat", "git -C x push -f", "git -c a=b push -f",
+		"git push origin main", "git push origin HEAD:main", "git push origin feat:refs/heads/master", "git push origin refs/heads/main", "git push -u origin master",
+		"gh api repos/o/r/pulls/5/merge -X PUT", "gh api graphql -f query='mutation{mergePullRequest(input:{})}'", "gh api graphql -f query='mutation{markPullRequestReadyForReview(input:{})}'", "gh api graphql -f query='mutation{closeIssue(input:{})}'",
+	];
+	test.each(refused)("refuses %s under Vox Silence and names it", cmd => expect(bashBlock(cmd, vox)).toContain(VOX));
+	test.each(refused)("lets %s through in a run without Vox Silence", cmd => expect(String(bashBlock(cmd))).not.toContain(VOX));
+
+	const allowed = [
+		"gh pr create --draft --title t", "gh pr view 5", "gh pr list", "gh issue view 4", "gh issue comment 4 -b 'gh pr merge'", "gh pr create --body 'run gh pr ready later'",
+		"gh pr create --body-file - <<EOF\ngh pr merge 1\ngh pr ready\nEOF", "echo gh pr merge", "grep 'gh pr ready' f", "git push origin feat/184-vox-seals", "git push -u origin feat/main", "git push", "git log", "git push origin feat:feat",
+		"gh auth status", "glab mr create --draft", "glab mr update 5 --title x", "gh api repos/o/r/issues/4/comments", "gh project item-edit --id I --project-id P --field-id F --number 5",
+		"gh project item-edit --id I --project-id P --field-id F --single-select-option-id O", "gh api graphql -f query='mutation{updateProjectV2ItemFieldValue(input:{})}'",
+	];
+	test.each(allowed)("allows %s under Vox Silence", cmd => expect(bashBlock(cmd, vox)).toBeUndefined());
+
+	test.each([
+		"gh project item-edit --id I --project-id P --field-id F --single-select-option-id O", "gh project item-edit --single-select-option-id=O --id I",
+		"gh api graphql -f query='mutation{updateProjectV2ItemFieldValue(input:{})}'", "gh api graphql --input - <<EOF\n{\"query\":\"mutation{updateProjectV2ItemFieldValue(input:{})}\"}\nEOF",
+	])("refuses the Project status write %s once builders launched", cmd => expect(bashBlock(cmd, late)).toContain(VOX));
+
+	test("a Project number write stays allowed once builders launched", () =>
+		expect(bashBlock("gh project item-edit --id I --project-id P --field-id F --number 5", late)).toBeUndefined());
+
+	test("existing refusals still hold under Vox Silence", () => {
+		expect(bashBlock("bun test", vox)).toContain("runs no builds");
+		expect(bashBlock("rm f", vox)).toContain("writes no files");
+	});
+
+	test.each([
+		["gh heads", "gh ".repeat(15000)], ["gh options", "gh pr -R ".repeat(5000)], ["git options", "git -c a ".repeat(5000)], ["push refspecs", "git push " + "a:b ".repeat(10000)],
+		["wrappers", "time ".repeat(8000)], ["nested shells", "bash -c ".repeat(6000)], ["quotes", "'a' ".repeat(12000)], ["open quote", "gh '" + "x ".repeat(20000)],
+		["separators", "gh;".repeat(15000)], ["api", "gh api ".repeat(8000)], ["heredoc openers", "<<x\n".repeat(12500)],
+	])("scans hostile %s in under 100 ms", (_n, cmd) => {
+		const t0 = performance.now();
+		bashBlock(cmd, late);
+		expect(performance.now() - t0).toBeLessThan(100);
+	});
+});
