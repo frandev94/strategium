@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import extension, { keyOf, parseTiers, readTranscript, ROSTER, whereFrom } from "./index";
+import extension, { defaultSkillRoots, keyOf, parseTiers, readTranscript, ROSTER, whereFrom } from "./index";
 import { allocateName, NAMED_AGENTS, type NameEntry } from "./names";
 import { runOutcomes } from "./roster";
 import { cockpitView } from "./cockpit";
@@ -421,18 +421,291 @@ describe("the /strategium command", () => {
 		}
 	});
 
+	// Skill roots of a fake host: the plugin's skills dir and one user dir, each holding the named skill folders.
+	const skillRoots = (plugin: string[], user: string[]) => {
+		const root = mkdtempSync(join(tmpdir(), "st-skills-"));
+		dirs.push(root);
+		const make = (base: string, names: string[]) => {
+			for (const n of names) {
+				mkdirSync(join(base, n), { recursive: true });
+				writeFileSync(join(base, n, "SKILL.md"), `---\nname: ${n}\ndescription: x\n---\n`);
+			}
+			return base;
+		};
+		return { plugin: make(join(root, "plugin"), plugin), user: [make(join(root, "user"), user)] };
+	};
+
 	test("a file is the objective, and a theatre may follow", async () => {
-		const { command, sent, call } = setup();
+		const { command, sent, call } = setup("sess-0001", undefined, { skillRoots: skillRoots(["strategium-acme"], []) });
 		await command("@docs/spec.md acme");
 		expect(sent[0]).toContain("for the objective @docs/spec.md with theatre skill://strategium-acme");
 		expect(await call({ action: "status" })).toContain("RUN spec theatre=acme");
 	});
 
 	test("a theatre named with its prefix is not doubled", async () => {
-		const { command, sent } = setup();
+		const { command, sent } = setup("sess-0001", undefined, { skillRoots: skillRoots(["strategium-acme"], []) });
 		await command("PROJ-1 strategium-acme");
 		expect(sent[0]).toContain("theatre skill://strategium-acme.");
 		expect(sent[0]).not.toContain("strategium-strategium-");
+	});
+
+	describe("a theatre name resolves to a plugin or a user skill (#187)", () => {
+		test("personal loads the user's theatre-personal; begin and status say so", async () => {
+			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+			const begun = await call({ action: "begin", key: "K-1", theatre: "personal" });
+			expect(begun).toContain("THEATRE personal skill://theatre-personal");
+			const status = await call({ action: "status" });
+			expect(status).toContain("RUN K-1 theatre=personal repo=none");
+			expect(status).toContain("skill=skill://theatre-personal");
+		});
+
+		test("github still loads the plugin's strategium-github", async () => {
+			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots(["strategium-github"], []) });
+			expect(await call({ action: "begin", key: "K-1", theatre: "github" })).toContain("THEATRE github skill://strategium-github");
+		});
+
+		test("the plugin wins when both skills exist", async () => {
+			const { command, sent } = setup("sess-0001", undefined, { skillRoots: skillRoots(["strategium-both"], ["theatre-both"]) });
+			await command("K-2 both");
+			expect(sent[0]).toContain("theatre skill://strategium-both.");
+		});
+
+		test("theatre-<name> spelled out resolves the same as <name>", async () => {
+			const { command, sent, call } = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+			await command("K-3 theatre-personal");
+			expect(sent[0]).toContain("theatre skill://theatre-personal.");
+			expect(await call({ action: "status" })).toContain("RUN K-3 theatre=personal");
+		});
+
+		test("STRATEGIUM_THEATRE=personal resolves the same", async () => {
+			process.env.STRATEGIUM_THEATRE = "personal";
+			try {
+				const { command, sent } = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+				await command('"do a thing"');
+				expect(sent[0]).toContain("theatre skill://theatre-personal.");
+			} finally {
+				delete process.env.STRATEGIUM_THEATRE;
+			}
+		});
+
+		test("an unknown theatre is an ERROR that lists where it looked, and nothing begins", async () => {
+			const roots = skillRoots(["strategium-github"], []);
+			const { call, command, sent, notes } = setup("sess-0001", undefined, { skillRoots: roots });
+			const out = await call({ action: "begin", key: "K-1", theatre: "nope" });
+			expect(out).toBe(`ERROR unknown theatre nope: no ${join(roots.plugin, "strategium-nope", "SKILL.md")}, no ${join(roots.user[0], "theatre-nope", "SKILL.md")}`);
+			await command("K-4 nope");
+			expect(sent).toEqual([]);
+			expect(notes.join("\n")).toContain("unknown theatre nope");
+			expect(await call({ action: "status" })).not.toContain("RUN ");
+		});
+
+		test.each([["x/../y"], ["x/../../outside"], ["a\nb"], ["GitHub"], ["strategium-../x"]])("a bad theatre name %j is an ERROR and nothing begins (B1)", async raw => {
+			const roots = skillRoots([], []);
+			// A skill that a path-escaping name would reach: <temp>/outside/SKILL.md beside the roots.
+			const outside = join(roots.plugin, "..", "outside");
+			mkdirSync(outside, { recursive: true });
+			writeFileSync(join(outside, "SKILL.md"), "---\nname: outside\ndescription: x\n---\n");
+			const { call, command, sent } = setup("sess-0001", undefined, { skillRoots: roots });
+			const out = await call({ action: "begin", key: "K-1", theatre: raw });
+			expect(out).toBe(`ERROR bad theatre name ${JSON.stringify(raw)}: letters, digits and - only`);
+			expect(out).not.toContain("\n");
+			await command(`K-5 ${raw.replace(/\s/g, "")}`);
+			expect(sent).toEqual([]);
+			expect(await call({ action: "status" })).not.toContain("RUN ");
+		});
+
+		test("an empty theatre- folder without SKILL.md is not a theatre (N1/M4)", async () => {
+			const roots = skillRoots([], []);
+			mkdirSync(join(roots.user[0], "theatre-x"), { recursive: true });
+			const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+			expect(await call({ action: "begin", key: "K-1", theatre: "x" })).toContain("ERROR unknown theatre x");
+		});
+
+		test("begin with strategium-github spelled out stores and shows github (N1/M6)", async () => {
+			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots(["strategium-github"], []) });
+			expect(await call({ action: "begin", key: "K-1", theatre: "strategium-github" })).toContain("THEATRE github skill://strategium-github");
+			expect(await call({ action: "status" })).toContain("RUN K-1 theatre=github");
+		});
+
+		test("the new-shift reminder names the user's theatre skill (N1/M7)", async () => {
+			const { call, sub, sent } = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+			setSystemTime(new Date(2026, 10, 15, 17, 0, 0));
+			await call({ action: "begin", key: "K-1", booked: 120, theatre: "personal" });
+			await call({ action: "stop" });
+			setSystemTime(new Date(2026, 10, 16, 9, 0, 0));
+			await sub("resume");
+			expect(sent.at(-1)).toContain("skill://theatre-personal ");
+		});
+
+		test("session_start names the resolved skill, and warns on an unknown default (N1/M8, M12)", async () => {
+			process.env.STRATEGIUM_THEATRE = "personal";
+			try {
+				const a = setup("sess-0001", undefined, { skillRoots: skillRoots([], ["theatre-personal"]) });
+				for (const h of a.handlers.session_start) await h({}, a.ctx);
+				expect(a.notes.join("\n")).toContain("Strategium loaded with theatre personal (skill://theatre-personal)");
+				const b = setup("sess-0002", undefined, { skillRoots: skillRoots([], []) });
+				for (const h of b.handlers.session_start) await h({}, b.ctx);
+				expect(b.notes.join("\n")).toContain("ERROR unknown theatre personal");
+			} finally {
+				delete process.env.STRATEGIUM_THEATRE;
+			}
+		});
+
+		test("a theatre skill whose frontmatter name differs is an ERROR (N4)", async () => {
+			const roots = skillRoots([], []);
+			mkdirSync(join(roots.user[0], "theatre-odd"), { recursive: true });
+			writeFileSync(join(roots.user[0], "theatre-odd", "SKILL.md"), "---\nname: something-else\ndescription: x\n---\n");
+			const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+			const out = await call({ action: "begin", key: "K-1", theatre: "odd" });
+			expect(out).toContain('declares name "something-else", not theatre-odd');
+			expect(await call({ action: "status" })).not.toContain("RUN ");
+		});
+
+		test("the default roots follow omp's agent dir override and the project ancestors (N2)", async () => {
+			const root = mkdtempSync(join(tmpdir(), "st-agent-"));
+			dirs.push(root);
+			mkdirSync(join(root, "agent", "skills", "theatre-envdir"), { recursive: true });
+			writeFileSync(join(root, "agent", "skills", "theatre-envdir", "SKILL.md"), "---\nname: theatre-envdir\ndescription: x\n---\n");
+			mkdirSync(join(root, "proj", "sub"), { recursive: true });
+			mkdirSync(join(root, "proj", ".omp", "skills", "theatre-proj"), { recursive: true });
+			writeFileSync(join(root, "proj", ".omp", "skills", "theatre-proj", "SKILL.md"), "---\nname: theatre-proj\ndescription: x\n---\n");
+			const cwd = spyOn(process, "cwd").mockReturnValue(join(root, "proj", "sub"));
+			process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+			try {
+				const { call } = setup();
+				expect(await call({ action: "begin", key: "K-1", theatre: "envdir" })).toContain("skill://theatre-envdir");
+				await call({ action: "end" });
+				expect(await call({ action: "begin", key: "K-2", theatre: "proj" })).toContain("skill://theatre-proj");
+			} finally {
+				delete process.env.PI_CODING_AGENT_DIR;
+				cwd.mockRestore();
+			}
+		});
+
+		describe("ancestors, repo root, home and the SKILL.md reader (N6-N10)", () => {
+			const skill = (base: string, name: string, front = `name: theatre-${name}\ndescription: x`) => {
+				mkdirSync(join(base, name.startsWith("theatre-") ? name : `theatre-${name}`), { recursive: true });
+				writeFileSync(join(base, name.startsWith("theatre-") ? name : `theatre-${name}`, "SKILL.md"), `---\n${front}\n---\n`);
+			};
+			const tree = () => {
+				const root = mkdtempSync(join(tmpdir(), "st-tree-"));
+				dirs.push(root);
+				return root;
+			};
+			const begin = async (roots: ReturnType<typeof defaultSkillRoots>, theatre: string) => {
+				const { call } = setup("sess-0001", undefined, { skillRoots: roots });
+				return call({ action: "begin", key: "K-1", theatre });
+			};
+
+			test("ancestor roots come closest first, so a wrong name only in a farther one does not matter (N6)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "repo", "a", "b"), { recursive: true });
+				mkdirSync(join(root, "repo", ".git"));
+				skill(join(root, "repo", "a", ".omp", "skills"), "x");
+				skill(join(root, "repo", ".omp", "skills"), "x", "name: wrong\ndescription: x");
+				const roots = defaultSkillRoots(join(root, "repo", "a", "b"), join(root, "home"), join(root, "agent"));
+				expect(await begin(roots, "x")).toContain("skill://theatre-x");
+			});
+
+			test("the walk stops at the repo root: a theatre above it is not found (N7)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "top", "repo", "sub"), { recursive: true });
+				mkdirSync(join(root, "top", "repo", ".git"));
+				skill(join(root, "top", ".omp", "skills"), "up");
+				const roots = defaultSkillRoots(join(root, "top", "repo", "sub"), join(root, "home"), join(root, "agent"));
+				expect(roots.user).not.toContain(join(root, "top", ".omp", "skills"));
+				expect(await begin(roots, "up")).toContain("ERROR unknown theatre up");
+			});
+
+			test("home is never a project root, but the cwd under it is (N10)", async () => {
+				const root = tree();
+				const home = join(root, "home");
+				mkdirSync(join(home, "p"), { recursive: true });
+				skill(join(home, ".omp", "skills"), "h");
+				skill(join(home, "p", ".omp", "skills"), "p");
+				const roots = defaultSkillRoots(join(home, "p"), home, join(root, "agent"));
+				expect(roots.user).not.toContain(join(home, ".omp", "skills"));
+				expect(await begin(roots, "h")).toContain("ERROR unknown theatre h");
+				expect(await begin(roots, "p")).toContain("skill://theatre-p");
+			});
+
+			test.skipIf(process.platform !== "win32")("home compares without case on Windows (N8)", () => {
+				const root = tree();
+				const roots = defaultSkillRoots(join(root, "HOME"), join(root, "home"), join(root, "agent"));
+				expect(roots.user).not.toContain(join(root, "HOME", ".omp", "skills"));
+			});
+
+			test("a folder named SKILL.md is missing, not a crash (N9)", async () => {
+				const roots = skillRoots([], []);
+				mkdirSync(join(roots.user[0], "theatre-dir", "SKILL.md"), { recursive: true });
+				expect(await begin(roots, "dir")).toContain("ERROR unknown theatre dir");
+			});
+
+			test("a user theatre without a description is not a skill, as in omp (N9)", async () => {
+				const roots = skillRoots([], []);
+				skill(roots.user[0], "nodesc", "name: theatre-nodesc");
+				expect(await begin(roots, "nodesc")).toContain("ERROR unknown theatre nodesc");
+			});
+
+			test.each([
+				["a description on the next line counts", "name: theatre-y\ndescription:\n  a long one", true],
+				["a folded description counts", "description: >\n  a long\n  one", true],
+				["an empty `name:` with a comment uses the folder name", "name: # x\ndescription: x", true],
+				["an empty `description:` with a comment is missing", "name: theatre-y\ndescription: # x", false],
+				["a non-string name uses the folder name", "name: 123\ndescription: x", true],
+				["a numeric description is missing", "description: 123", false],
+				["a blank description is missing", "description: \"  \"", false],
+				["broken YAML is missing, not a throw", "name: [\ndescription: x", false],
+			])("%s (N11)", async (_label, front, found) => {
+				const roots = skillRoots([], []);
+				skill(roots.user[0], "y", front);
+				expect(await begin(roots, "y")).toContain(found ? "skill://theatre-y" : "ERROR unknown theatre y");
+			});
+
+			test("from a repo subdirectory the repo root's .omp/skills is searched (N12/A5)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "repo", ".git"), { recursive: true });
+				mkdirSync(join(root, "repo", "sub", "deep"), { recursive: true });
+				skill(join(root, "repo", ".omp", "skills"), "r");
+				const roots = defaultSkillRoots(join(root, "repo", "sub", "deep"), join(root, "home"), join(root, "agent"));
+				expect(await begin(roots, "r")).toContain("skill://theatre-r");
+			});
+
+			test("a .git file (a worktree) stops the walk too (N12/A4)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "top", "wt", "sub"), { recursive: true });
+				writeFileSync(join(root, "top", "wt", ".git"), "gitdir: elsewhere\n");
+				skill(join(root, "top", ".omp", "skills"), "up");
+				const roots = defaultSkillRoots(join(root, "top", "wt", "sub"), join(root, "home"), join(root, "agent"));
+				expect(roots.user).not.toContain(join(root, "top", ".omp", "skills"));
+				expect(await begin(roots, "up")).toContain("ERROR unknown theatre up");
+			});
+
+			test("ancestor folders come before the user folders (N12/A2)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "repo", ".git"), { recursive: true });
+				skill(join(root, "repo", ".omp", "skills"), "x");
+				skill(join(root, "agent", "skills"), "x", "name: wrong\ndescription: x");
+				const roots = defaultSkillRoots(join(root, "repo"), join(root, "home"), join(root, "agent"));
+				expect(await begin(roots, "x")).toContain("skill://theatre-x");
+			});
+
+			test("a BOM, a quoted name and a trailing comment are read like omp does (N9, N10)", async () => {
+				const roots = skillRoots([], []);
+				mkdirSync(join(roots.user[0], "theatre-q"), { recursive: true });
+				writeFileSync(join(roots.user[0], "theatre-q", "SKILL.md"), '\uFEFF---\nname: "theatre-q"\ndescription: x\n---\n');
+				skill(roots.user[0], "c", "name: theatre-c # the name\ndescription: x");
+				expect(await begin(roots, "q")).toContain("skill://theatre-q");
+				expect(await begin(roots, "c")).toContain("skill://theatre-c");
+			});
+		});
+
+		test("none stays valid with no skill roots at all", async () => {
+			const { call } = setup("sess-0001", undefined, { skillRoots: skillRoots([], []) });
+			const begun = await call({ action: "begin", key: "K-1", theatre: "none" });
+			expect(begun).not.toContain("ERROR");
+			expect(begun).not.toContain("THEATRE");
+		});
 	});
 
 	test("unquoted free text is refused: it would read as a key and a theatre", async () => {
@@ -503,7 +776,7 @@ describe("the /strategium command", () => {
 		const a = setup("sess-0001");
 		await a.call({ action: "begin", key: "K-1" });
 		const b = setup("sess-0002", a.dir);
-		await b.start();
+		for (const h of b.handlers.session_start) await h({}, b.ctx);
 		const before = b.footer.length;
 		await b.command("K-1");
 		expect(b.sent[0]).toContain("could not begin run K-1");
@@ -8562,7 +8835,7 @@ describe("the debrief at end", () => {
 		const before = JSON.parse(readFileSync(cockpitPath("sess-0001"), "utf8"));
 		expect(before.notes.S1).toBeDefined();
 		const b = setup("sess-0002", a.dir);
-		await b.start();
+		for (const h of b.handlers.session_start) await h({}, b.ctx);
 		await b.call({ action: "begin", key: "K-1", theatre: "github", takeover: "sess-0001" });
 		for (const h of b.handlers.tool_result) await h({ toolName: "todo", isError: false, details: { phases: [{ name: "Skirmish", tasks: [{ content: "[captain] Skirmish", status: "in_progress" }] }] } }, b.ctx);
 		const after = JSON.parse(readFileSync(cockpitPath("sess-0002"), "utf8"));
