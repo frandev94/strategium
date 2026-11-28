@@ -1,3 +1,20 @@
+## [0.2.63] - 2026-11-28
+
+### 🚀 Features
+
+- *(timer)* Theatre names resolve user theatres
+
+### 🐛 Bug Fixes
+
+- *(timer)* Theatre names are slugs and match the skill omp loads
+- *(timer)* Find user theatres the way omp finds skills
+- *(timer)* Read a theatre's frontmatter with omp's YAML parser
+
+### 📚 Documentation
+
+- User theatres
+- Theatre name rules and where user theatres are found
+- Where and how user theatres are found
 ## [0.2.62] - 2026-11-23
 
 ### 🐛 Bug Fixes
