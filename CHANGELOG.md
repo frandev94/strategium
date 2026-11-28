@@ -1,3 +1,16 @@
+## [0.2.70] - 2026-11-28
+
+### 🐛 Bug Fixes
+
+- *(timer)* The heavy tier defaults to @task:high
+
+### 📚 Documentation
+
+- Implementers never use the slow role by default
+
+### 🧪 Testing
+
+- *(timer)* The heavy override test uses a non-default selector; setup docs
 ## [0.2.69] - 2026-11-28
 
 ### 🚀 Features
