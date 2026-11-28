@@ -906,7 +906,7 @@ const ARCHMAGOS_SPENT = "Strategium: this run already spawned its archmagos and 
 const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
 // The cost tiers: each one is an omp model selector, and its `:level` suffix sets the effort. STRATEGIUM_TIERS overrides them.
-const TIERS: Record<Tier, string> = { light: "@smol:medium", standard: "@task:medium", heavy: "@slow:high" };
+const TIERS: Record<Tier, string> = { light: "@smol:medium", standard: "@task:medium", heavy: "@task:high" };
 const LADDER: Tier[] = ["light", "standard", "heavy"];
 
 /**
