@@ -8292,7 +8292,7 @@ describe("cost tiers", () => {
 	type Verdict = { block?: true; reason?: string; model?: string; note?: string } | undefined;
 	type S = ReturnType<typeof setup>;
 	const spawn = (s: S, agent: string, spawnKey?: string) => s.handlers.before_subagent_spawn[0]({ agent, spawnKey }, s.ctx) as Verdict;
-	const DEFAULT = { light: "@smol:medium", standard: "@task:medium", heavy: "@slow:high" };
+	const DEFAULT = { light: "@smol:medium", standard: "@task:medium", heavy: "@task:high" };
 	const squads = [
 		{ id: "S1", parallel: true, files: ["a.ts"], tier: "light" },
 		{ id: "S2", parallel: true, files: ["b.ts"], tier: "heavy" },
@@ -8320,15 +8320,15 @@ describe("cost tiers", () => {
 		test("the defaults", async () => {
 			const s = setup();
 			await s.call({ action: "begin", key: "K-1" });
-			expect(await tiersLine(s)).toBe("TIERS light=@smol:medium standard=@task:medium heavy=@slow:high (default)");
+			expect(await tiersLine(s)).toBe("TIERS light=@smol:medium standard=@task:medium heavy=@task:high (default)");
 		});
 
 		test("an override from STRATEGIUM_TIERS, with the ignored entries", async () => {
-			process.env.STRATEGIUM_TIERS = "light=anthropic/claude-haiku-5-5:low; heavy=@task:high;bogus=@x;standard=";
+			process.env.STRATEGIUM_TIERS = "light=anthropic/claude-haiku-5-5:low; heavy=@slow:high;bogus=@x;standard=";
 			const s = setup();
 			await s.call({ action: "begin", key: "K-1" });
 			expect(await tiersLine(s)).toBe(
-				"TIERS light=anthropic/claude-haiku-5-5:low standard=@task:medium heavy=@task:high (STRATEGIUM_TIERS); ignored: bogus=@x, standard=",
+				"TIERS light=anthropic/claude-haiku-5-5:low standard=@task:medium heavy=@slow:high (STRATEGIUM_TIERS); ignored: bogus=@x, standard=",
 			);
 		});
 
@@ -9372,7 +9372,7 @@ describe("agent names (#133)", () => {
 		test("a veteran named for S2 runs heavy and records its squad", async () => {
 			const s = await open();
 			const name = await nameOf(s, { agent: "veteran", squad: "S2" });
-			expect(spawn(s, "veteran", name)?.model).toBe("@slow:high");
+			expect(spawn(s, "veteran", name)?.model).toBe("@task:high");
 			expect(saved(s).names?.find(e => e.name === name)?.spawned).toBe(true);
 		});
 
@@ -10316,7 +10316,7 @@ describe("names in the cockpit (#135)", () => {
 describe("reuse a proven builder (#143)", () => {
 	type S = ReturnType<typeof setup>;
 	type Verdict = { block?: true; reason?: string; model?: string; note?: string } | undefined;
-	const DEFAULT = { light: "@smol:medium", standard: "@task:medium", heavy: "@slow:high" };
+	const DEFAULT = { light: "@smol:medium", standard: "@task:medium", heavy: "@task:high" };
 	const SQUADS = [
 		{ id: "T", parallel: false, files: ["pkg/t.ts"], tier: "light" },
 		{ id: "A", parallel: false, files: ["pkg/t.ts", "x/q.ts"] },
