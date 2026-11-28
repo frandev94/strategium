@@ -51,7 +51,8 @@ type Where = { station: string; back?: true; seal?: string; task?: string };
 type Tier = "light" | "standard" | "heavy";
 type Slice = { id: string; parallel: boolean; files: string[]; tier?: Tier; key?: string };
 // `held`: the other tickets this run holds (see the hold action), by key. Each entry is that key's own booking for the day: `untimed` (no booking), or `booked`/`via` waiting for the key's first start.
-type Held = { untimed?: true; booked?: number; via?: Via };
+// `day`: the day (YYYY-MM-DD) a waiting `booked` was given for; on another day it is dropped.
+type Held = { untimed?: true; booked?: number; via?: Via; day?: string };
 // `hidden`: the tools hidden from the Captain for this run, put back when it ends. `slices`: the plan's squads as declared.
 // `launched`: the parallel squads went out together in one task call.
 // `agents`: the running battle-brothers and veterans, by the agent id the host allocated → the squad each builds.
@@ -475,9 +476,18 @@ function readRun(sid: string): Run | undefined {
 function ownRun(sid: string): Run | undefined {
 	const run = readRun(sid);
 	if (!run) return undefined;
-	if (holds(stateDir(), run.key, sid)) return run;
+	if (holds(stateDir(), run.key, sid)) return lose(run, sid);
 	dropFiles(sid);
 	return undefined;
+}
+
+/** `run` without the held keys this session no longer holds (taken over by another session), and without a focus on one of them. Nothing writes on a key a session lost. */
+function lose(run: Run, sid: string): Run {
+	if (!run.held) return run;
+	const kept = Object.entries(run.held).filter(([k]) => holds(stateDir(), k, sid));
+	if (kept.length === Object.keys(run.held).length) return run;
+	const held = kept.length ? Object.fromEntries(kept) : undefined;
+	return { ...run, held, ...(run.focus !== undefined && !(held && Object.hasOwn(held, run.focus)) ? { focus: undefined } : {}) };
 }
 
 function writeRun(run: Run): void {
@@ -519,13 +529,14 @@ const isOpen = (key: string) => openFile(key) !== undefined;
 /** A run file's `held` and `focus` as the plugin writes them: a bad key, booking or via is dropped; a focus outside the run's keys is deleted. */
 function cleanRunHeld(run: Run): Run {
 	if ("held" in run) {
-		const rows = Object.entries(asObj(run.held)).flatMap(([k, e]) => {
+		const rows = Object.entries(Array.isArray(run.held) ? {} : asObj(run.held)).flatMap(([k, e]) => {
 			if (!isKey(k) || k === run.key) return [];
 			const o = asObj(e);
 			const held: Held = {};
 			if (o.untimed === true) held.untimed = true;
 			if (typeof o.booked === "number" && Number.isSafeInteger(o.booked) && o.booked > 0) held.booked = o.booked;
 			if (isVia(o.via)) held.via = { key: o.via.key, reason: o.via.reason };
+			if (typeof o.day === "string" && DAY_RE.test(o.day)) held.day = o.day;
 			return [[k, held] as const];
 		});
 		if (rows.length) run.held = Object.fromEntries(rows);
@@ -626,11 +637,17 @@ function stopAll(run: Run, reason?: "shutdown" | "idle", at = nowIso()): boolean
 	return was;
 }
 
+/** The booking waiting in a held entry, only when it was given for today. */
+function pending(e: Held | undefined): Held | undefined {
+	return e?.booked !== undefined && e.day === path.basename(today(), ".jsonl") ? e : undefined;
+}
+
 /** Start `k` for the run: a held key uses its waiting booking; one with no booking today starts unbooked (`unbooked`) so the Captain fetches it. */
 function startOwn(run: Run, k: string): { run: Run; unbooked: boolean } {
 	const e = k === run.key ? undefined : entryOf(run, k);
+	const p = pending(e);
 	try {
-		startKey(k, e?.booked, undefined, untimedOf(run, k) && e?.booked === undefined, e?.via);
+		startKey(k, p?.booked, undefined, untimedOf(run, k) && p?.booked === undefined, p?.via);
 		return { run: e?.booked !== undefined ? timedOf(run, k) : run, unbooked: false };
 	} catch {
 		startKey(k, undefined, undefined, true);
@@ -645,12 +662,7 @@ function startOwn(run: Run, k: string): { run: Run; unbooked: boolean } {
  */
 function follow(run: Run, sid: string): { run: Run; unbooked: string[] } {
 	if (!run.held) return { run, unbooked: [] };
-	let next = run;
-	for (const k of Object.keys(run.held)) {
-		if (holds(stateDir(), k, sid)) continue;
-		const { [k]: _gone, ...rest } = next.held!;
-		next = { ...next, held: Object.keys(rest).length ? rest : undefined, ...(next.focus === k ? { focus: undefined } : {}) };
-	}
+	let next = lose(run, sid);
 	const focus = focusOf(next);
 	const captain = isOpen(focus);
 	const busy = new Set(Object.values(next.agents ?? {}).map(a => squadKey(next, a.id)));
@@ -680,8 +692,9 @@ function shift(run: Run, booked?: number): string {
 	const k = focusOf(run);
 	const held = k === run.key ? undefined : entryOf(run, k);
 	// A held key's booking waiting from hold is used when none is given.
-	const bk = booked ?? held?.booked;
-	const via = booked === undefined ? held?.via : undefined;
+	const wait = pending(held);
+	const bk = booked ?? wait?.booked;
+	const via = booked === undefined ? wait?.via : undefined;
 	// A run without a booking has no shifts to ask for: it just counts again.
 	if (untimedOf(run, k) && bk === undefined) {
 		startKey(k, undefined, undefined, true);
@@ -734,9 +747,15 @@ function closeGap(run: Run, force = false, only?: string): string | undefined {
 	return closed ? at : undefined;
 }
 
+/** `key` is ours now: the open block of any other run that held it (as its own or a held key) ends here. */
+function closeHolders(sid: string, key: string): void {
+	for (const o of allRuns()) if (o.sid !== sid && keysOf(o).includes(key)) closeGap(o, true, key);
+}
+
 /** Claim `key` for session `sid`. A ticket held by a crashed session is taken over by naming its id in `takeover`. */
 function begin(sid: string, key: string, theatre: string, booked?: number, spent?: number, takeover?: string, ownRepo?: { repo?: string }, via?: Via): void {
 	claim(stateDir(), key, sid, takeover);
+	closeHolders(sid, key);
 	const other = allRuns().find(r => r.key === key && r.sid !== sid);
 	if (other) {
 		// Force: the ticket changes hands, so its open block ends here whatever the heartbeat gap is.
@@ -756,7 +775,8 @@ function begin(sid: string, key: string, theatre: string, booked?: number, spent
 		}
 		dropFiles(other.sid);
 	}
-	const mine = readRun(sid);
+	const read = readRun(sid);
+	const mine = read && lose(read, sid);
 	if (mine && mine.key !== key) {
 		for (const k of keysOf(mine)) {
 			if (k === key) continue;
@@ -775,7 +795,7 @@ function begin(sid: string, key: string, theatre: string, booked?: number, spent
 	// The taken run's builders ran in the other session: none runs here, so its squads are stopped, as in the plan-approve hand-off.
 	const kept = keep ? own : other?.agents ? settle({ ...taken } as Run, {}, Object.values(other.agents)) : taken;
 	// A run begun under another key still hands its hidden tools on, or end could never restore them.
-	writeRun({ ...kept, ...(mine?.hidden ? { hidden: mine.hidden } : {}), key, theatre, sid, repo: ownRepo ? ownRepo.repo : keep ? keep.repo : other?.repo, since: keep?.since ?? other?.since ?? nowIso(), ...(untimed ? { untimed: true as const } : {}) });
+	writeRun({ ...kept, ...(mine?.hidden ? { hidden: mine.hidden } : {}), key, theatre, sid, repo: ownRepo ? ownRepo.repo : keep ? keep.repo : other?.repo, since: keep?.since ?? other?.since ?? nowIso(), focus: undefined, ...(untimed ? { untimed: true as const } : {}) });
 	beat(sid);
 	sweepPointers();
 	startKey(key, booked, spent, untimed, via);
@@ -2114,12 +2134,13 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		idleSince = undefined;
 		if (run.idle) writeRun({ ...run, idle: undefined });
 	};
-	/** The run's keys after its agents or clock changed (see follow), written when they changed (or `changed`: the caller edited `run`); a key left with no booking today is announced. Never throws: hooks call it. */
-	const followRun = (run: Run, sid: string, ctx: SessionCtx, changed = false): Run => {
+	/** The run's keys after its agents or clock changed (see follow), written when they changed; a key left with no booking today is announced. Never throws: hooks call it. */
+	const unbookedText = (run: Run, k: string) => `${k} has no booking today: call strategium ${k === run.key ? "start with" : `hold key ${k}`} booked <min>.`;
+	const followRun = (run: Run, sid: string, ctx: SessionCtx): Run => {
 		try {
 			const f = follow(run, sid);
-			for (const k of f.unbooked) notify(ctx, `${k} has no booking today: call strategium hold key ${k} booked <min>.`, "warning");
-			if (changed || f.run !== run) writeRun(f.run);
+			for (const k of f.unbooked) notify(ctx, unbookedText(run, k), "warning");
+			if (f.run !== run) writeRun(f.run);
 			return f.run;
 		} catch (err) {
 			notify(ctx, `Strategium could not follow the agents' clock: ${end(err instanceof Error ? err.message : String(err))}`, "warning");
@@ -2697,6 +2718,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			voxSilence: quiet || undefined,
 		};
 		writeRun(begun);
+		followRun(begun, sid, ctx);
 		vaultEvent(ctx, begun, "begin", "run begun");
 		const skill = resolveTheatre(theatre, roots).skill;
 		return `${statusLines()}${quiet ? "\nVOX SILENCE on" : ""}${skill ? `\nTHEATRE ${theatre} skill://${skill}` : ""}`;
@@ -2828,7 +2850,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			for (const k of among) {
 				if (!(k === focus ? running : open.includes(k))) continue;
 				const s = stat(k);
-				maybeAlert(ctx, sid, file, evs, k, now, s.el, s.bk, among);
+				// Reloaded per key: two keys of one pool share its alerts, and the first one's alert must be seen by the second.
+				maybeAlert(ctx, sid, file, load(file), k, now, s.el, s.bk, among);
 			}
 			cockpit.clock = { running, el, ...(bk ? { bk } : {}) };
 			drawCockpit(found, ctx);
@@ -3033,10 +3056,13 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 								} else {
 									const started = startOwn(next, key);
 									next = started.run;
-									if (started.unbooked) notify(ctx, `${key} has no booking today: call strategium hold key ${key} booked <min>.`, "warning");
+									if (started.unbooked) notify(ctx, unbookedText(old, key), "warning");
 								}
 							}
-							followRun(next, sid, ctx, true);
+							// Written here, not through the hooks' wrapper: a failed write must reach the caller.
+							const f = follow(next, sid);
+							writeRun(f.run);
+							for (const k of f.unbooked) notify(ctx, unbookedText(f.run, k), "warning");
 							return text(`FOCUS ${key}\n${statusLines()}`);
 						}
 						if (Object.keys(old.agents ?? {}).length) return text(`ERROR ${old.key} still has builders (battle-brothers, veterans) running: wait for them or end the run first`);
@@ -3091,29 +3117,37 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						if (!isKey(key)) return text("ERROR bad key: 1-64 characters on one line");
 						const bad = viaError(params.via, params.booked);
 						if (bad) return text(bad);
+						const ours = holds(stateDir(), key, sid);
 						claim(stateDir(), key, sid, params.takeover);
-						// The key is ours now: the open block of a run that held it before ends here.
-						for (const other of allRuns()) if (other.sid !== sid && keysOf(other).includes(key)) closeGap(other, true, key);
-						const via = cleanVia(params.via);
-						const prev = entryOf(run, key);
-						let entry: Held;
-						let line: string;
-						if (params.booked !== undefined) {
-							// An open key is re-booked now; a closed one books at its first start.
-							if (isOpen(key)) {
-								startKey(key, params.booked, undefined, false, via);
-								entry = {};
-							} else entry = { booked: params.booked, ...(via ? { via } : {}) };
-							line = `HELD ${key} booked ${params.booked} min${via ? ` via ${via.key} (${via.reason})` : ""}`;
-						} else if (prev) {
-							entry = prev;
-							line = `HELD ${key} booking kept`;
-						} else {
-							entry = { untimed: true };
-							line = `HELD ${key} untimed`;
+						try {
+							closeHolders(sid, key);
+							const via = cleanVia(params.via);
+							const prev = entryOf(run, key);
+							let entry: Held;
+							let line: string;
+							if (params.booked !== undefined) {
+								// An open key is re-booked now; a closed one books at its first start.
+								if (isOpen(key)) {
+									startKey(key, params.booked, undefined, false, via);
+									entry = {};
+								} else entry = { booked: params.booked, day: path.basename(today(), ".jsonl"), ...(via ? { via } : {}) };
+								line = `HELD ${key} booked ${params.booked} min${via ? ` via ${via.key} (${via.reason})` : ""}`;
+							} else if (prev) {
+								entry = prev;
+								line = `HELD ${key} booking kept`;
+							} else {
+								entry = { untimed: true };
+								line = `HELD ${key} untimed`;
+							}
+							const f = follow({ ...run, held: { ...run.held, [key]: entry } }, sid);
+							writeRun(f.run);
+							for (const k of f.unbooked) notify(ctx, unbookedText(f.run, k), "warning");
+							return text(line);
+						} catch (err) {
+							// The key is not in the run file: a claim this call took must not stay behind.
+							if (!ours) release(stateDir(), key, sid);
+							throw err;
 						}
-						followRun({ ...run, held: { ...run.held, [key]: entry } }, sid, ctx, true);
-						return text(line);
 					}
 					case "slices": {
 						const run = ownRun(sid);
@@ -3614,7 +3648,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					for (const k of Object.keys(own.held)) if (!cur.held || !Object.hasOwn(cur.held, k)) notify(ctx, `${k} is held by another session now; it left this run.`, "warning");
 					cur = settle(cur, {}, Object.values(cur.agents ?? {}));
 				}
-				if (cur !== own || own.closedBy) writeRun({ ...cur, closedBy: undefined });
+				if (JSON.stringify({ ...cur, closedBy: undefined }) !== JSON.stringify(own)) writeRun({ ...cur, closedBy: undefined });
 				if (resume) resumeOrWarn(cur, sid, ctx);
 			}
 		}

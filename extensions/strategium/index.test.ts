@@ -12361,7 +12361,7 @@ describe("the clock follows the agents (#181)", () => {
 			await next.call({ action: "begin", key: "K-1", booked: 120, takeover: "sess-0001" });
 			for (const k of ["K-1", "K-2"]) expect(readFileSync(lockPath(s.dir, k), "utf8")).toBe("sess-0002");
 			expect(await next.call({ action: "status" })).toContain("HOLD K-2");
-			expect(runOf(s.dir, "sess-0002").held).toEqual({ "K-2": { booked: 60 } });
+			expect(runOf(s.dir, "sess-0002").held).toMatchObject({ "K-2": { booked: 60 } });
 		});
 	});
 
@@ -12420,6 +12420,7 @@ describe("the clock follows the agents (#181)", () => {
 		const file = join(s.dir, "runs", "sess-0001.json");
 		const run = runOf(s.dir);
 		const held = JSON.parse('{"K-2":{"booked":60,"via":"x","extra":1},"K-3":{"booked":-5},"bad key\\n":{},"K-1":{}}');
+		claim(s.dir, "K-3", "sess-0001");
 		writeFileSync(file, JSON.stringify({ ...run, held, focus: "K-9" }));
 		const out = await s.call({ action: "status" });
 		expect(out).toContain("\nHOLD K-2\nHOLD K-3\nARCHMAGOS");
@@ -12447,5 +12448,193 @@ describe("the clock follows the agents (#181)", () => {
 		setSystemTime(T(9, 10));
 		await s.call({ action: "end" });
 		expect(dayEvents(s.dir).map(e => `${e.ts.slice(11, 16)} ${e.event} ${e.key}${e.booked ? ` ${e.booked}` : ""}${e.reason ? ` ${e.reason}` : ""}`)).toEqual(PINNED_EVENTS);
+	});
+});
+// Penance 1 for #181: pools, takeover of held keys, lost claims, failed writes.
+describe("held keys under review (#181 penance)", () => {
+	type S = ReturnType<typeof setup>;
+	const T = (h: number, m: number, sec = 0, day = 16) => new Date(2026, 10, day, h, m, sec);
+	const dayEvents = (dir: string, day = 16) => load(join(dir, `2026-11-${day}.jsonl`)) as (Ev & { p?: number; pool?: string })[];
+	const of = (dir: string, key: string, day = 16) => dayEvents(dir, day).filter(e => e.key === key && e.event !== "alert");
+	const runOf = (dir: string, sid = "sess-0001") => JSON.parse(readFileSync(join(dir, "runs", `${sid}.json`), "utf8"));
+	const sq = (id: string, key: string) => ({ id, parallel: true, files: [`${id}.ts`], key });
+	const launch = (s: S, squad: string, id: string) => {
+		const tasks = [{ agent: "battle-brother", name: id, isolated: true, task: `build squad ${squad}.` }];
+		const details = { progress: [{ index: 0, id, status: "running" }] };
+		for (const h of s.handlers.tool_result) h({ toolName: "task", input: { tasks }, details, isError: false }, s.ctx);
+	};
+	const tickAt = async (s: S, h: number, m: number) => {
+		const target = T(h, m).getTime();
+		for (let t = Date.now() + 120_000; t < target; t += 120_000) {
+			setSystemTime(t);
+			await s.sub("status");
+		}
+		setSystemTime(target);
+		await s.sub("status");
+	};
+	// K-1 held by sess-0001 with K-2 held, S2 working for K-2, started at 9:00.
+	async function two(k2: Record<string, unknown> = { booked: 60 }, k1 = 120) {
+		const s = setup();
+		setSystemTime(T(9, 0));
+		await s.call({ action: "begin", key: "K-1", booked: k1 });
+		expect(await s.call({ action: "hold", key: "K-2", ...k2 })).toStartWith("HELD K-2");
+		await s.call({ action: "slices", slices: [sq("S2", "K-2")] });
+		await s.start();
+		return s;
+	}
+
+	test("two keys of one pool alert each threshold once", async () => {
+		const s = await two({ booked: 60, via: { key: "K-1", reason: "parent booking" } }, 60);
+		launch(s, "S2", "S2b");
+		await tickAt(s, 10, 0);
+		const alerts = dayEvents(s.dir).filter(e => e.event === "alert");
+		expect(alerts.map(e => e.p)).toEqual([50, 80, 100]);
+		expect(s.calls.map(([m]) => (m as { content: string }).content).filter(c => c.startsWith("TIMER"))).toHaveLength(3);
+	});
+
+	test("hold with takeover ends the old holder's open block of the key", async () => {
+		const a = await two();
+		launch(a, "S2", "S2b");
+		await tickAt(a, 9, 10);
+		const b = setup("sess-0002", a.dir);
+		await b.call({ action: "begin", key: "K-9" });
+		setSystemTime(T(9, 20));
+		expect(await b.call({ action: "hold", key: "K-2", takeover: "sess-0001" })).toBe("HELD K-2 untimed");
+		expect(openKeys(dayEvents(a.dir))).not.toContain("K-2");
+		expect(of(a.dir, "K-2").at(-1)?.event).toBe("stop");
+	});
+
+	test("begin with takeover of a key another run holds ends that run's open block", async () => {
+		const a = await two();
+		launch(a, "S2", "S2b");
+		await tickAt(a, 9, 10);
+		const b = setup("sess-0002", a.dir);
+		setSystemTime(T(9, 20));
+		await b.call({ action: "begin", key: "K-2", booked: 60, takeover: "sess-0001" });
+		const evs = of(a.dir, "K-2");
+		expect(evs.map(e => e.event)).toEqual(["start", "stop", "start"]);
+		expect(readFileSync(lockPath(a.dir, "K-2"), "utf8")).toBe("sess-0002");
+	});
+
+	test("a session that lost a held key writes nothing on it, in tools and in the tick", async () => {
+		const a = await two({ booked: 60 }, 60);
+		launch(a, "S2", "S2b");
+		await tickAt(a, 9, 10);
+		const b = setup("sess-0002", a.dir);
+		await b.call({ action: "begin", key: "K-9" });
+		await b.call({ action: "hold", key: "K-2", booked: 60, takeover: "sess-0001" });
+		await b.call({ action: "switch", key: "K-2" });
+		const before = of(a.dir, "K-2").length;
+		await a.call({ action: "stop" });
+		await tickAt(a, 9, 50);
+		expect(of(a.dir, "K-2")).toHaveLength(before);
+		expect(openKeys(dayEvents(a.dir))).toContain("K-2");
+		expect(await a.call({ action: "status" })).not.toContain("HOLD K-2");
+		expect(dayEvents(a.dir).filter(e => e.event === "alert" && e.key === "K-2" && e.ts >= nowIso(T(9, 20)))).toEqual([]);
+	});
+
+	test("follow writes no event for a key whose claim was lost", async () => {
+		const a = await two();
+		setSystemTime(T(9, 5));
+		fs.writeFileSync(lockPath(a.dir, "K-2"), "sess-0002");
+		const before = dayEvents(a.dir).length;
+		launch(a, "S2", "S2b");
+		expect(dayEvents(a.dir)).toHaveLength(before);
+		expect(runOf(a.dir).held).toBeUndefined();
+	});
+
+	test("hold that cannot save the run says so and leaves no claim", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		const real = fs.renameSync;
+		const sp = spyOn(fs, "renameSync").mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+			if (String(to).endsWith("sess-0001.json")) throw new Error("disk full");
+			return real(from, to);
+		}) as typeof fs.renameSync);
+		try {
+			expect(await s.call({ action: "hold", key: "K-2", booked: 60 })).toBe("ERROR disk full");
+		} finally {
+			sp.mockRestore();
+		}
+		expect(existsSync(lockPath(s.dir, "K-2"))).toBe(false);
+		expect(runOf(s.dir).held).toBeUndefined();
+	});
+
+	test("switch to a held key that cannot be saved says so", async () => {
+		const s = await two();
+		const real = fs.renameSync;
+		const sp = spyOn(fs, "renameSync").mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+			if (String(to).endsWith("sess-0001.json")) throw new Error("disk full");
+			return real(from, to);
+		}) as typeof fs.renameSync);
+		try {
+			expect(await s.call({ action: "switch", key: "K-2" })).toBe("ERROR disk full");
+		} finally {
+			sp.mockRestore();
+		}
+	});
+
+	test("on a new day the run's own key is told to start, not hold, and a held booking of another day is dropped", async () => {
+		const s = await two();
+		await s.call({ action: "hold", key: "K-3", booked: 40 });
+		await s.call({ action: "switch", key: "K-2" });
+		await tickAt(s, 9, 4);
+		await s.call({ action: "stop" });
+		setSystemTime(T(9, 0, 0, 17));
+		s.notes.length = 0;
+		await s.call({ action: "switch", key: "K-1" });
+		await s.call({ action: "start", booked: 50 });
+		await s.call({ action: "slices", slices: [sq("S3", "K-3")] });
+		launch(s, "S3", "S3b");
+		expect(of(s.dir, "K-3", 17)).toEqual([{ ts: nowIso(T(9, 0, 0, 17)), event: "start", key: "K-3" }] as Ev[]);
+		expect(s.notes).toContain("K-3 has no booking today: call strategium hold key K-3 booked <min>.");
+	});
+
+	test("the footer shows the focus key", async () => {
+		const s = await two();
+		await s.call({ action: "switch", key: "K-2" });
+		expect(s.shown()).toContain("K-2");
+		expect(s.shown()).not.toContain("K-1");
+	});
+
+	test("end with takeover of a run with held keys leaves no claim behind", async () => {
+		const a = await two();
+		const b = setup("sess-0002", a.dir);
+		await b.call({ action: "end", key: "K-1", takeover: "sess-0001" });
+		expect(readdirSync(join(a.dir, "claims"))).toEqual([]);
+	});
+
+	test("begin of the run's own key again while the focus is on a held key puts the clock back on it", async () => {
+		const s = await two();
+		await s.call({ action: "switch", key: "K-2" });
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		expect(runOf(s.dir).focus).toBeUndefined();
+		expect(openKeys(dayEvents(s.dir))).toContain("K-1");
+	});
+
+	test("a held list that is an array is dropped when read", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", booked: 120 });
+		writeFileSync(join(s.dir, "runs", "sess-0001.json"), JSON.stringify({ ...runOf(s.dir), held: ["K-2"] }));
+		expect(await s.call({ action: "status" })).not.toContain("HOLD");
+	});
+
+	test("session start writes the run file only when something changed", async () => {
+		const s = await two();
+		const file = join(s.dir, "runs", "sess-0001.json");
+		const before = fs.statSync(file).mtimeMs;
+		await new Promise(r => setTimeout(r, 20));
+		await s.start();
+		expect(fs.statSync(file).mtimeMs).toBe(before);
+	});
+
+	test("a re-key begin stops and releases the held keys", async () => {
+		const s = await two();
+		launch(s, "S2", "S2b");
+		await tickAt(s, 9, 10);
+		await s.call({ action: "begin", key: "K-7", booked: 30 });
+		expect(openKeys(dayEvents(s.dir))).toEqual(["K-7"]);
+		expect(existsSync(lockPath(s.dir, "K-2"))).toBe(false);
+		expect(existsSync(lockPath(s.dir, "K-1"))).toBe(false);
 	});
 });
