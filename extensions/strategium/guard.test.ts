@@ -386,6 +386,30 @@ describe("Vox Silence guard (#184)", () => {
 	test("three levels of nested shells are still read down to the command", () =>
 		expect(voxBlock("bash -c \"bash -c \\\"bash -c 'gh pr merge 1'\\\"\"", false)).toContain("merge a PR"));
 
+	test.each([
+		"gh api /graphql -f query='mutation{closeIssue(input:{})}'", "gh api https://api.github.com/graphql -f query='mutation{mergePullRequest(input:{})}'",
+		"bash -c -- 'gh pr merge 1'", "echo a#b; gh pr merge 1", "cat <<EOF\ngh pr merge 1", "cat <<EOF\n$(gh pr merge 1)\nEOF", "cat <<EOF\n`gh pr merge 1`\nEOF",
+		"cat <<EOF\nx $(echo $(gh pr merge 1))\nEOF", "$'g\\x68' pr merge 1", "$'g\\150' pr merge 1", "gh pr merge 1 # note", "echo ok\n# c\ngh pr merge 1",
+	])("refuses %s under Vox Silence (penance 2)", cmd => expect(voxBlock(cmd, false)).toContain(VOX));
+
+	test.each([
+		"# gh pr merge 1", "echo x # gh pr merge 1", "echo hi # ; gh pr merge 1", "cat <<'EOF'\n$(gh pr merge 1)\nEOF", "cat <<EOF\n$(echo hi)\nEOF", "echo \\$'a\\'b' ; gh pr merge 1 ; echo 'x'",
+		"gh api graphql -f query='query{x}' -F n=1", "bash -c -- 'echo hi'",
+	])("allows %s under Vox Silence (penance 2)", cmd => expect(voxBlock(cmd, false)).toBeUndefined());
+
+	test("the refusal says where to record the stand down", () =>
+		expect(voxBlock("gh pr merge 1", false)).toContain("last line of the Extraction station's vox log"));
+
+	test.each([
+		["long push flag word", "git push -" + "f".repeat(40000) + "1"], ["long shell flag word", "bash -" + "c".repeat(40000) + "1 x"],
+		["distinct heredoc terminators", Array.from({ length: 12000 }, (_, k) => `<<a${k}\n`).join("")], ["substitutions", "cat <<E\n" + "$(".repeat(20000) + "\nE"],
+		["comments", "#a\n".repeat(30000)], ["hashes", "a #".repeat(20000)], ["ansi quotes", "$'\\x".repeat(10000)], ["graphql words", "gh api /graphql".repeat(5000)],
+	])("scans hostile %s in under 100 ms (penance 2)", (_n, cmd) => {
+		const t0 = performance.now();
+		voxBlock(cmd, true);
+		expect(performance.now() - t0).toBeLessThan(100);
+	});
+
 	test("four levels of nested shells are refused whatever is inside", () =>
 		expect(voxBlock("bash -c \"bash -c \\\"bash -c \\\\\\\"bash -c 'echo hi'\\\\\\\"\\\"\\\"\"", false)).toContain("nest shells"));
 
