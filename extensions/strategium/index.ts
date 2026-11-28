@@ -1546,10 +1546,10 @@ function stripHeredocs(s: string, quoted = true): string {
  * Undefined when it may run.
  */
 // ponytail: a pattern list, not a shell parser; it stops slips, not a determined workaround.
-export function bashBlock(command: string, vox?: { launched: boolean }): string | undefined {
+export function bashBlock(command: string): string | undefined {
 	// The quote-blind reading main used is checked too: the quote blanking misreads $'\'', \" and "$(…"…")", so a body only
 	// that reading drops can pair a quote over a real command.
-	return blockStripped(stripHeredocs(command)) ?? blockStripped(stripHeredocs(command, false)) ?? (vox ? voxBlock(command, vox.launched) : undefined);
+	return blockStripped(stripHeredocs(command)) ?? blockStripped(stripHeredocs(command, false));
 }
 
 function blockStripped(stripped: string): string | undefined {
@@ -1566,57 +1566,143 @@ function blockStripped(stripped: string): string | undefined {
 }
 
 // Vox Silence (#184): what only the user decides stays out of the Captain's bash while they are away. One walk over the
-// words of each command (quotes resolved, no backtracking pattern over the line), so a hostile line cannot freeze omp.
-// shortcut: a command inside "$(…)" within double quotes, an alias or a script file is not seen; the default branch is
-// main or master only; closing an issue through `gh api` is not seen. Upgrade when a run slips one through.
-const VOX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "pwsh", "powershell", "cmd"]);
+// words of each command (quotes resolved, heredoc bodies kept with the command that opened them, no backtracking pattern
+// over the line), so a hostile line cannot freeze omp.
+// shortcut: not seen: aliases, an arithmetic `$((1<<X))` read as a heredoc opener (it can hide lines), functions, script files, `ssh host cmd`, `find -exec`, `xargs`-built commands,
+// -EncodedCommand, a command inside "$(…)" within double quotes, default branches other than main or master, and closing
+// an issue through `gh api` (state=closed). `glab mr update -r` is not refused: glab is not installed here, so whether -r
+// means --ready is unconfirmed. Upgrade when a run slips one through.
+const VOX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"]);
 const VOX_WRAP = new Set(["env", "time", "exec", "nohup", "sudo", "xargs", "nice", "stdbuf", "setsid", "doas", "watch", "coproc", "timeout", "command", "builtin", "then", "do", "else", "elif", "if", "while", "until", "!", "{"]);
-const VOX_API = /\b(?:mergePullRequest|markPullRequestReadyForReview|closeIssue|reopenIssue)\b|\/pulls\/[^\s/]+\/merge\b/;
+const VOX_MUTATION = /\b(?:mergePullRequest|markPullRequestReadyForReview|closeIssue|reopenIssue)\b/;
+const VOX_MERGE_PATH = /\/(?:pulls|merge_requests)\/[^\s/]+\/merge\b/;
+const VOX_STATUS = "move the ticket's Project status (the hand-off is the draft PR plus the final comment)";
 const voxBase = (w: string) => w.slice(Math.max(w.lastIndexOf("/"), w.lastIndexOf("\\")) + 1).replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
 
-/** The commands of a line as lists of words: quotes resolved, split at an unquoted ; & | ( ) newline or backtick. */
-function voxCommands(s: string): string[][] {
-	const cmds: string[][] = [];
-	let words: string[] = [];
-	let word = "", live = false, q = "";
-	const endWord = () => { if (live) words.push(word); word = ""; live = false; };
-	const endCmd = () => { endWord(); if (words.length) cmds.push(words); words = []; };
+type VoxCmd = { words: string[]; body: string; fed: boolean; piped: boolean };
+
+/**
+ * The commands of a line: quotes resolved, split at an unquoted ; & | ( ) newline or backtick, redirect words dropped,
+ * `\`+newline joined, `$'…'` read with its escapes. `fed`: a heredoc or here-string feeds it; `piped`: it follows a single `|`; `body`: its heredoc bodies.
+ */
+function voxCommands(s: string): VoxCmd[] {
+	const out: VoxCmd[] = [];
+	const fresh = (): VoxCmd => ({ words: [], body: "", fed: false, piped: false });
+	let cur = fresh();
+	let word = "", live = false, q = "", skip = false;
+	let ansi = false;
+	const unpaired: Record<string, boolean> = {}; // a quote with no partner is a plain character: it cannot hide the rest of the line
+	let pending: { cmd: VoxCmd; term: string }[] = [];
+	const endWord = () => {
+		if (live) {
+			if (skip) skip = false;
+			else cur.words.push(word);
+		}
+		word = "";
+		live = false;
+	};
+	const endCmd = () => {
+		endWord();
+		skip = false;
+		if (cur.words.length) out.push(cur);
+		cur = fresh();
+	};
 	for (let i = 0; i < s.length; i++) {
 		const c = s[i];
+		if (c === "\\" && q !== "'") {
+			if (s[i + 1] === "\n") { i++; continue; }
+			if (s[i + 1] === "\r" && s[i + 2] === "\n") { i += 2; continue; }
+		}
 		if (q) {
 			if (c === q) q = "";
+			else if (c === "\\" && ansi) { word += c + (s[i + 1] ?? ""); i++; }
 			else if (c === "\\" && q === '"' && /["\\$`]/.test(s[i + 1] ?? "")) word += s[++i];
 			else word += c;
-		} else if (c === "'" || c === '"') { q = c; live = true; }
-		else if (c === "\\" && /[\s'"`;&|()$\\]/.test(s[i + 1] ?? "")) { word += s[++i]; live = true; }
-		else if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")" || c === "`") endCmd();
+		} else if ((c === "'" || c === '"') && !unpaired[c]) {
+			if (s.indexOf(c, i + 1) < 0) { unpaired[c] = true; word += c; }
+			else { q = c; ansi = c === "'" && s[i - 1] === "$"; }
+			live = true;
+		}
+		else if (c === "\\" && /[\s'"`;&|()$\\<>]/.test(s[i + 1] ?? "")) { word += s[++i]; live = true; }
+		else if (c === "\n") {
+			endCmd();
+			for (const h of pending) {
+				let from = i + 1;
+				for (;;) {
+					let e = s.indexOf("\n", from);
+					if (e < 0) e = s.length;
+					const line = s.slice(from, e);
+					from = e + 1;
+					if (line.replace(/\r$/, "").trim() === h.term) break;
+					h.cmd.body += `${line}\n`;
+					if (e >= s.length) break;
+				}
+				i = from - 1;
+			}
+			pending = [];
+		} else if (c === "<" || c === ">" || (c === "&" && s[i + 1] === ">")) {
+			if (live && /^\d+$/.test(word)) { word = ""; live = false; }
+			else endWord();
+			if (c === "<" && s[i + 1] === "<" && s[i + 2] === "<") { cur.fed = true; i += 2; skip = true; }
+			else if (c === "<" && s[i + 1] === "<") {
+				cur.fed = true;
+				i++;
+				if (s[i + 1] === "-") i++;
+				let j = i + 1, tq = "", term = "";
+				while (s[j] === " " || s[j] === "\t") j++;
+				for (; j < s.length; j++) {
+					const d = s[j];
+					if (tq) { if (d === tq) tq = ""; else term += d; }
+					else if (d === "'" || d === '"') tq = d;
+					else if (/[\s;&|()<>]/.test(d)) break;
+					else term += d;
+				}
+				i = j - 1;
+				if (term) pending.push({ cmd: cur, term });
+			} else {
+				if (c === "&") i++;
+				while (s[i + 1] === ">" || s[i + 1] === "&" || s[i + 1] === "|") i++;
+				skip = true;
+			}
+		} else if (c === "|") {
+			const pipe = s[i + 1] !== "|" && s[i - 1] !== "|";
+			if (pipe && s[i + 1] === "&") i++;
+			endCmd();
+			if (pipe) cur.piped = true;
+		} else if (c === ";" || c === "&" || c === "(" || c === ")" || c === "`") endCmd();
 		else if (/\s/.test(c)) endWord();
 		else { word += c; live = true; }
 	}
 	endCmd();
-	return cmds;
+	return out;
 }
 
-/** What one command does that Vox Silence refuses, undefined when nothing. `raw` is the whole line with heredoc bodies; `late`: builders launched. */
-function voxCommandRefusal(words: string[], raw: string, late: boolean, depth: number): string | undefined {
+/** What one command does that Vox Silence refuses, undefined when nothing. `late`: builders launched. */
+function voxCommandRefusal(cmd: VoxCmd, late: boolean, depth: number): string | undefined {
+	const words = cmd.words;
 	let i = 0, wrapped = false;
 	for (; i < words.length; i++) {
 		const b = voxBase(words[i]);
 		if (/^\w+=/.test(words[i])) continue;
-		if (b === "gh" || b === "glab" || b === "git" || VOX_SHELLS.has(b)) break;
+		if (b === "gh" || b === "glab" || b === "git" || b === "eval" || VOX_SHELLS.has(b)) break;
 		if (VOX_WRAP.has(b)) wrapped = true;
 		else if (!wrapped) return undefined;
 	}
 	if (i >= words.length) return undefined;
 	const head = voxBase(words[i]);
 	const rest = words.slice(i + 1);
-	if (VOX_SHELLS.has(head)) {
-		const at = rest.findIndex(w => /^-[a-z]*c$|^\/c$|^-command$/i.test(w));
-		return depth < 3 && at >= 0 && rest[at + 1] !== undefined ? voxLineRefusal(rest[at + 1], rest[at + 1], late, depth + 1) : undefined;
+	if (head === "eval" || VOX_SHELLS.has(head)) {
+		const windows = head === "cmd" || head === "pwsh" || head === "powershell";
+		const flag = head === "eval" ? -1 : rest.findIndex(w => (head === "cmd" ? /^\/[ck]$/i.test(w) : windows ? /^-c(?:ommand)?$/i.test(w) : /^-[a-z]*c[a-z]*$/.test(w)));
+		if (head !== "eval" && flag < 0) return (cmd.fed || cmd.piped) && rest.every(w => w.startsWith("-")) ? "run a script fed to a shell" : undefined;
+		const script = head === "eval" ? rest : windows ? rest.slice(flag + 1) : rest.slice(flag + 1, flag + 2);
+		if (!script.length) return undefined;
+		if (depth >= 3) return "nest shells deeper than three levels";
+		return voxLineRefusal(script.join(" "), late, depth + 1);
 	}
 	if (head === "git") {
 		let j = 0;
-		for (; j < rest.length && rest[j].startsWith("-"); j += rest[j] === "-C" || rest[j] === "-c" ? 2 : 1);
+		for (; j < rest.length && rest[j].startsWith("-"); j += /^(?:-C|-c|--git-dir|--work-tree|--namespace)$/.test(rest[j]) ? 2 : 1);
 		if (rest[j] !== "push") return undefined;
 		const args = rest.slice(j + 1);
 		if (args.some(w => /^(?:--force(?:-with-lease|-if-includes)?|--mirror)(?:=|$)/.test(w) || /^-[A-Za-z]*f[A-Za-z]*$/.test(w) || /^\+/.test(w))) return "force-push";
@@ -1628,30 +1714,38 @@ function voxCommandRefusal(words: string[], raw: string, late: boolean, depth: n
 		else if (!rest[j].startsWith("-")) pos.push(rest[j]);
 	}
 	const [group, verb] = pos;
-	if (group === "pr" && verb === "ready") return "mark a PR ready for review";
+	if (group === "pr" && verb === "ready") return rest.includes("--undo") ? undefined : "mark a PR ready for review";
 	if (group === "pr" && verb === "merge") return "merge a PR";
 	if (group === "mr" && verb === "merge") return "merge an MR";
 	if (group === "mr" && verb === "update" && rest.some(w => /^--ready(?:=|$)/.test(w))) return "mark an MR ready";
 	if (group === "issue" && (verb === "close" || verb === "reopen")) return `${verb} an issue`;
 	if (group === "auth" && verb === "refresh") return "refresh the gh auth scopes";
-	if (late && group === "project" && verb === "item-edit" && rest.some(w => /^--single-select-option-id(?:=|$)/.test(w))) return "move the ticket's Project status (the hand-off is the draft PR plus the final comment)";
-	if (group === "api" && VOX_API.test(raw)) return "merge, ready or close through the API";
-	if (late && group === "api" && /\bupdateProjectV2ItemFieldValue\b/.test(raw)) return "move the ticket's Project status (the hand-off is the draft PR plus the final comment)";
-	return undefined;
-}
-
-function voxLineRefusal(line: string, raw: string, late: boolean, depth = 0): string | undefined {
-	for (const words of voxCommands(line)) {
-		const what = voxCommandRefusal(words, raw, late, depth);
-		if (what) return what;
+	if (late && group === "project" && verb === "item-edit" && rest.some(w => /^--single-select-option-id(?:=|$)/.test(w))) return VOX_STATUS;
+	if (group === "api") {
+		const text = rest.join(" ");
+		if (VOX_MERGE_PATH.test(text)) return "merge through the API";
+		if (rest.includes("graphql")) {
+			const query = `${text}\n${cmd.body}`;
+			if (VOX_MUTATION.test(query)) return "merge, ready or close through the API";
+			if (late && /\bupdateProjectV2ItemFieldValue\b/.test(query)) return VOX_STATUS;
+		}
 	}
 	return undefined;
 }
 
+// Two readings, as bashBlock: the line itself, and with the escapes before word characters removed (g\h pr merge).
+function voxLineRefusal(line: string, late: boolean, depth = 0): string | undefined {
+	for (const text of [line, line.replace(/\\(?=\w)/g, "")])
+		for (const cmd of voxCommands(text)) {
+			const what = voxCommandRefusal(cmd, late, depth);
+			if (what) return what;
+		}
+	return undefined;
+}
+
 /** Why Vox Silence refuses a bash command of the Captain: undefined when it may run. `late`: the builders have launched, so a Project status write is the In Review move. */
-function voxBlock(command: string, late: boolean): string | undefined {
-	// Both heredoc readings, as bashBlock: a body is data, so `gh pr create --body-file - <<EOF` may quote a refused command.
-	const what = voxLineRefusal(stripHeredocs(command), command, late) ?? voxLineRefusal(stripHeredocs(command, false), command, late);
+export function voxBlock(command: string, late: boolean): string | undefined {
+	const what = voxLineRefusal(command, late);
 	return what && `Strategium: Vox Silence is on, so the user is away and the Captain's bash may not ${what}: that is the user's call. Leave the PR draft and the ticket In Progress, record it in the final comment on the ticket ("Vox silence: done, awaiting review" or "stood down: <reason>") and go on or stand down.`;
 }
 

@@ -1326,6 +1326,26 @@ describe("the Captain's limits", () => {
 		expect(toolCall(s, "bash", { command: "git push origin feat/x" })).toBeUndefined();
 	});
 
+	test("Vox Silence refuses the Project status write only once the builders launched; runners stay refused (#184)", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", vox_silence: true });
+		await s.call({ action: "repo", repo: s.dir });
+		const move = "gh project item-edit --id I --project-id P --field-id F --single-select-option-id O";
+		expect(toolCall(s, "bash", { command: move })).toBeUndefined();
+		await s.call({ action: "slices", slices: disjoint });
+		expect(toolCall(s, "bash", { command: move })).toBeUndefined();
+		expect(toolCall(s, "task", brothers(2))).toBeUndefined();
+		expect(toolCall(s, "bash", { command: move })?.reason).toContain("Vox Silence");
+		expect(toolCall(s, "bash", { command: "gh project item-edit --id I --project-id P --field-id F --number 5" })).toBeUndefined();
+		expect(toolCall(s, "bash", { command: "bun test" })?.reason).toContain("runs no builds");
+		await s.call({ action: "end" });
+		await s.call({ action: "begin", key: "K-2" });
+		await s.call({ action: "repo", repo: s.dir });
+		await s.call({ action: "slices", slices: disjoint });
+		expect(toolCall(s, "task", brothers(2))).toBeUndefined();
+		expect(toolCall(s, "bash", { command: move })).toBeUndefined();
+	});
+
 	test("the edit guard blocks a repo edit even when edit is active again", async () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });
