@@ -61,9 +61,9 @@ When the status says `VOX SILENCE on`, the user is away and the plugin refuses e
 - Seals are recorded, not asked: the Captain grants Plan, UI and MR itself (`Seal Plan` / `Seal UI` / `Seal MR` lines in the muster file, "granted by the Captain under Vox Silence"); `Review & merge` never runs.
 - Plan: post the plan on the ticket in a collapsed `<details>` whose summary says `self-approved (Vox Silence)`, then go on; with no theatre the plan stays in the vox log. A high-risk plan (the Archmagos or the inquisitor flags it) never blocks: post the plan and stand down.
 - UI: attach the screenshots to the ticket (`gh issue comment <n> --attach './shot.png#alt'`, or `gh pr comment` on the PR, the way the theatre already attaches Demo PNGs).
-- MR: open the PR as a draft and leave it draft (never ready, never merged); the ticket stays In Progress (no In Review move); the final ticket comment reads `Vox silence: done, awaiting review` or `Vox silence: stood down: <reason>`. The guard refuses `gh pr ready`, `gh pr merge` and the In Review move.
+- MR: open the PR as a draft and leave it draft (never ready, never merged); the ticket stays In Progress (no In Review move); the last line of the Extraction station's vox log comment reads `Vox silence: done, awaiting review` or `Vox silence: stood down: <reason>`. Exactly what the guard refuses `gh pr ready`/`gh pr merge` (and the `glab` merge/ready), issue close/reopen, `gh auth refresh`, force-push, push to `main`/`master` and Project status writes once builders have launched.
 - Stand down (spent return budget, failed veteran, broken environment, 100 % booking, an ask that needs consent, a high-risk plan): commit and push the work in progress on the run's own branch, post the open items on the ticket (or the vox log), then `strategium end`. A standing order in the muster file still wins.
-- Never under Vox Silence (#38): merge, force-push, push to the default branch, close or reopen issues. Omp plan mode is not used (its propose would wait for the user).
+- Never under Vox Silence (#38): merge, force-push, push to the default branch, close or reopen issues, mark a PR ready. Omp plan mode is not used (its propose would wait for the user).
 
 ## Rules
 
