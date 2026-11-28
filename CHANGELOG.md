@@ -1,3 +1,17 @@
+## [0.2.66] - 2026-11-28
+
+### 🚀 Features
+
+- *(timer)* Vox Silence switch, marker and quiet alarms
+
+### 🐛 Bug Fixes
+
+- *(timer)* Vox Silence silences every alarm of the run
+
+### 📚 Documentation
+
+- Vox Silence switch
+- Every alarm is silent under Vox Silence
 ## [0.2.65] - 2026-11-28
 
 ### 📚 Documentation
