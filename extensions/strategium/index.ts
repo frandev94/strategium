@@ -76,6 +76,7 @@ type Run = {
 	closedBy?: "shutdown";
 	idle?: true;
 	archmagos?: true;
+	voxSilence?: true; // Vox Silence (begin vox_silence, /strategium --vox-silence, or the session setting): attention and the ask hook neither sound nor notify, and the end plays one done
 	librarians?: Record<string, "running" | "done">;
 	scouts?: Record<string, "running" | "done">;
 	archmagosSpawned?: number;
@@ -1628,7 +1629,8 @@ function renderFooter(run: Run, evs: Ev[], running: boolean, el: number, bk: num
 		: w.seal
 			? ` · \x1b[33m${nf ? "\u{f051f} " : "⏳"} seal ${w.seal}\x1b[39m`
 			: ` · ${w.back ? (nf ? "\u{f054c}  " : "↩ ") : ""}${w.station}${w.task ? ` › ${w.task}` : ""}`;
-	const line = `${dot}\x1b[39m ${planet} \x1b[38;5;248mstrategium: \x1b[39m${key}${where} · ${value}`;
+	const silence = run.voxSilence ? ` ${nf ? "\u{f0581} " : "⊘"}` : "";
+	const line = `${dot}\x1b[39m ${planet} \x1b[38;5;248mstrategium: \x1b[39m${key}${silence}${where} · ${value}`;
 	// The cockpit hint goes flush right when the terminal is wide enough. omp collapses runs of plain spaces in a
 	// status line, so the padding is no-break spaces. shortcut: width read once per draw (no resize hook in omp), so a resize shows on the next tick or status refresh.
 	// Measured as omp draws it: sanitizeHookStatusText collapses runs of spaces, even across colour codes.
@@ -1696,6 +1698,10 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	const commitBySession = new Map<string, boolean>();
 	const commitOn = (sid: string) => commitBySession.get(sid) ?? /^(1|true|on|yes)$/i.test(process.env.STRATEGIUM_COMMIT?.trim() ?? "");
 	const commitState = (sid: string) => `${commitOn(sid) ? "on" : "off"} (${commitBySession.has(sid) ? "this session" : "STRATEGIUM_COMMIT"})`;
+	// /strategium-config vox-silence on|off per session id; it wins over STRATEGIUM_VOX_SILENCE (1, true, on, yes), which is off when unset. It is the default of begin's vox_silence.
+	const voxSilenceBySession = new Map<string, boolean>();
+	const voxSilenceOn = (sid: string) => voxSilenceBySession.get(sid) ?? /^(1|true|on|yes)$/i.test(process.env.STRATEGIUM_VOX_SILENCE?.trim() ?? "");
+	const voxSilenceState = (sid: string) => `${voxSilenceOn(sid) ? "on" : "off"} (${voxSilenceBySession.has(sid) ? "this session" : "STRATEGIUM_VOX_SILENCE"})`;
 	// Minutes of idle before the clock pauses: /strategium-config idle <min> per session wins over STRATEGIUM_IDLE_MIN
 	// (whole minutes; unset or invalid → 3; 0 = off).
 	const idleBySession = new Map<string, number>();
@@ -1744,6 +1750,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	};
 	/** The alarm, only when notifications are on and sound or toast is: the message goes only with toasts, the sound flag always. */
 	const alert = (sid: string, level: string, msg: string, ctx: SessionCtx) => {
+		// Vox Silence: the user is not called, whatever the cause; the clock and the busy state are the callers' business.
+		if (level === "attention" && readRun(sid)?.voxSilence) return undefined;
 		const ch = channels(sid);
 		return ch.length ? signal(spawn, level, ch.includes("toast") ? msg : undefined, ch.includes("sound"), volumeOf(sid), alarmExit(sid, ctx)) : undefined;
 	};
@@ -2057,6 +2065,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			now,
 			key: run.key,
 			untimed: cockpit.clock?.bk ? undefined : run.untimed,
+			voxSilence: run.voxSilence,
 			glyphs: process.env.STRATEGIUM_GLYPHS === "1",
 			deployed: cockpit.deployed,
 			phases: run.phases,
@@ -2268,7 +2277,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	}
 
 	/** Begin `key` for the session: the tool's `begin` and the /strategium command both come here, so the edit guard is armed the same way. */
-	async function beginRun(sid: string, key: string, theatre: string, booked: number | undefined, spent: number | undefined, takeover: string | undefined, archmagos: boolean | undefined, ctx: SessionCtx, ownRepo?: { repo?: string }, via?: Via): Promise<string> {
+	async function beginRun(sid: string, key: string, theatre: string, booked: number | undefined, spent: number | undefined, takeover: string | undefined, archmagos: boolean | undefined, ctx: SessionCtx, ownRepo?: { repo?: string }, via?: Via, voxSilence?: boolean): Promise<string> {
 		// A session that lost its ticket drops its files here; its in-memory cockpit goes too, or a begin of the same key would bring it back.
 		if (!ownRun(sid)) resetCockpit();
 		begin(sid, key, theatre, booked, spent, takeover, ownRepo, via);
@@ -2278,16 +2287,19 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		idleSince = undefined;
 		const run = ownRun(sid)!;
 		const hid = await hideCaptainTools();
+		// Omitted keeps what a same-key begin or a takeover stored, else the session setting; false clears it.
+		const quiet = voxSilence ?? (run.voxSilence || voxSilenceOn(sid));
 		const begun = {
 			...run,
 			hidden: [...new Set([...(run.hidden ?? []), ...hid])],
 			// Omitted keeps what a same-key begin stored; false clears it.
 			...(archmagos !== undefined ? { archmagos: archmagos || undefined } : {}),
+			voxSilence: quiet || undefined,
 		};
 		writeRun(begun);
 		vaultEvent(ctx, begun, "begin", "run begun");
 		const skill = resolveTheatre(theatre, roots).skill;
-		return `${statusLines()}${skill ? `\nTHEATRE ${theatre} skill://${skill}` : ""}`;
+		return `${statusLines()}${quiet ? "\nVOX SILENCE on" : ""}${skill ? `\nTHEATRE ${theatre} skill://${skill}` : ""}`;
 	}
 
 	/** End the session's run. When it was its own, the tools come back and the Strategium theme plays; a takeover end does neither. */
@@ -2311,7 +2323,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				cockpit.overlay?.requestRender();
 			}
 			await restoreTools(mine.hidden);
-			const err = alert(sid, "theme", `${mine.key}: run ended`, ctx);
+			// Vox Silence: the one notification of the run's end is a done, not the theme.
+			const err = alert(sid, mine.voxSilence ? "done" : "theme", `${mine.key}: run ended`, ctx);
 			if (err) alarmWarn(ctx, err);
 		}
 		return result;
@@ -2425,6 +2438,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		minutes: z.number().int().optional(),
 		on: z.boolean().optional(),
 		archmagos: z.boolean().optional(),
+		vox_silence: z.boolean().optional(),
 		reported: z
 			.object({
 				apothecary: z.object({ killed: count, survived: count, crashes: count }).optional(),
@@ -2453,7 +2467,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		name: "strategium",
 		label: "Strategium",
 		description:
-			"Strategium run state and booking timer, one run per omp session (other sessions may run other tickets in parallel). Actions: begin (key, booked?, via?, spent?, theatre?, takeover?, archmagos?), repo (repo), start (booked?), stop, add (minutes), status, report (date?), end (key?, takeover?, reported?), switch (key, booked?, via?, takeover?), attention (message), notify (on?), slices (slices), redraft, name (agent, squad?, again?, source?), reuse (squad), rate (agent, rating, evidence, model, effort), seal (lines), signal (pct?, eta_min?, line?, blocked?; subagents only, your own cockpit row), record (text, note?; Captain only). booked is optional: without it the run is untimed, its time is counted but there are no 50/80/100 % alerts and no new shifts. via = {key, reason: parent booking|estimate}, only with booked, when the booking is not the key's own (the theatre's lookup); keys booked through the same parent share that booking's alerts; a booked without via drops it; a new day drops it. spent = minutes already worked on the key today that strategium has not tracked; they count toward the 50/80/100 % alerts. start resumes the run; start (or begin again) with booked makes an untimed run timed, and its minutes so far count toward the booking; on a new day it opens a new shift that counts from 0 (pass today's booked minutes; else the last booking is reused). add = a manual correction of today's time in whole minutes, negative to subtract. switch ends this session's run (a normal end) and begins key in one call, keeping theatre and repo; booked is the new key's own (none = untimed), never the old one's; takeover names the holder of key. takeover = the id of a crashed session that holds the ticket, as given in the refusal; only the user decides that session is gone. attention plays the attention sound and shows a desktop notification with the message: use it whenever the user must act (a seal, a question, a blocker, a finished run). notify turns this session's sounds and desktop notifications on or off (on: true/false; without on it only reports the state); it wins over env STRATEGIUM_NOTIFY, which is off by default; set it only when the user asks. The user picks the alarm's channels with /strategium-config sound|toast on|off; attention reports the channels that fired. slices (slices: [{id, parallel, files, tier?}]: the plan's squads; tier is light, standard (default) or heavy, and the plugin runs that squad's battle-brothers on that tier's model, so name each task item after its squad id (with names on, after the name from the name action); parallel squads must not share a file; required before any battle-brother). A squad whose battle-brothers and veterans have all stopped (known when the task item's name is the squad id or its brief says build squad <id>, or when its name came from the name action) no longer counts: listing it again gives WARN lines before the result instead of an ERROR. No builder may start on files another running builder is changing. begin with archmagos: true marks the run for the Archmagos Dominus (false clears the mark; omitted keeps it); the plugin spawns one only when the setting is on, the run is marked and 2 librarians finished. status ends with the archmagos, tiers, notify, sound, toast and names settings. redraft (no params) records the run's one redraft (in both plan paths; a second is refused) and sends the run back to Auspex; it makes the run's builder names obsolete. name (agent, squad?, again?) hands out the agent's lore name and answers NAME <name> or ERROR <reason>. It works only with names on (status shows NAMES on|off (<source>); /strategium-config names on|off|default or env STRATEGIUM_NAMES=1; off by default, and then it answers ERROR). agent is a roster agent; squad, a declared squad id, is required for battle-brother and veteran and refused for the other agents; again: true keeps a non-builder agent's persona; source (battle-brother and veteran only) is the name of a spawned builder of this run that is not corrupted: the new builder takes its surname. With names on, the name of every task item (and the label of an eval agent) must come from this action: a refusal says so, and slices adds a NAMES <squad>=<name>, ... line for the parallel squads. reuse (squad) lists up to 3 proven builders of this run that have ended and whose squad shares files, or a folder, with the squad (REUSE line, then a SEED line for the brief); it writes nothing. A task item or the call's context with a line Reuse: <agent id> that names a corrupted agent is blocked. rate (Captain only) stores your verdict on one agent of this run, by the agent id the task result shows: rating is proven, proven-regression (proven, but it added a new BLOCKING finding on the lines a penance touched) or corrupted (a reproduced BLOCKING finding, an apothecary survivor or fuzz crash, a red acceptance check, or a rule breach: a commit, git push, a gh write, or a write outside its worktree); evidence = 1-8 short items (finding IDs, the failing check, the breached rule); model and effort = what the agent ran on (the tier selector @task:medium is model @task, effort medium; effort default when none). Corrupted is final for that agent; with names on it also marks the squad's brother as fallen, provisionally: the squad falls at end unless a later builder replaces it. seal (lines: string[]) fills the cockpit's seal panel with the lines you are about to show for the seal that waits (its [seal] task in progress); the panel clears when that seal is granted. The plugin refuses librarian and archmagos spawns until a scout spawned after it has finished. On a run that spawned its archmagos, one more archmagos may be spawned. end writes the run's debrief (time per station, seals, squads, spawns) to <state dir>/debriefs and answers ENDED <key>, DEBRIEF <path> and summary lines; reported = {apothecary: {killed, survived, crashes}, review: {pass, fail, opened, fixed, not_reproduced}}: whole numbers from the agents' reports, shown only in the (reported) sections. report (date?) also ends with the TALLY and PROPOSE lines of <state dir>/tally.json (per model, effort and squad kind: proven, proven-regression, corrupted; PROPOSE names a heavier default tier for a kind whose tier keeps failing), or a WARN line when that file is unreadable; a report with a date shows none. end also adds the run's rated builders to <state dir>/tally.json and answers TALLY recorded <n> rating(s), or WARN TALLY not written: <reason>; nothing when no builder of a declared squad was rated.",
+			"Strategium run state and booking timer, one run per omp session (other sessions may run other tickets in parallel). Actions: begin (key, booked?, via?, spent?, theatre?, takeover?, archmagos?, vox_silence?), repo (repo), start (booked?), stop, add (minutes), status, report (date?), end (key?, takeover?, reported?), switch (key, booked?, via?, takeover?), attention (message), notify (on?), slices (slices), redraft, name (agent, squad?, again?, source?), reuse (squad), rate (agent, rating, evidence, model, effort), seal (lines), signal (pct?, eta_min?, line?, blocked?; subagents only, your own cockpit row), record (text, note?; Captain only). booked is optional: without it the run is untimed, its time is counted but there are no 50/80/100 % alerts and no new shifts. via = {key, reason: parent booking|estimate}, only with booked, when the booking is not the key's own (the theatre's lookup); keys booked through the same parent share that booking's alerts; a booked without via drops it; a new day drops it. spent = minutes already worked on the key today that strategium has not tracked; they count toward the 50/80/100 % alerts. start resumes the run; start (or begin again) with booked makes an untimed run timed, and its minutes so far count toward the booking; on a new day it opens a new shift that counts from 0 (pass today's booked minutes; else the last booking is reused). add = a manual correction of today's time in whole minutes, negative to subtract. switch ends this session's run (a normal end) and begins key in one call, keeping theatre and repo; booked is the new key's own (none = untimed), never the old one's; takeover names the holder of key. takeover = the id of a crashed session that holds the ticket, as given in the refusal; only the user decides that session is gone. attention plays the attention sound and shows a desktop notification with the message: use it whenever the user must act (a seal, a question, a blocker, a finished run). notify turns this session's sounds and desktop notifications on or off (on: true/false; without on it only reports the state); it wins over env STRATEGIUM_NOTIFY, which is off by default; set it only when the user asks. The user picks the alarm's channels with /strategium-config sound|toast on|off; attention reports the channels that fired. slices (slices: [{id, parallel, files, tier?}]: the plan's squads; tier is light, standard (default) or heavy, and the plugin runs that squad's battle-brothers on that tier's model, so name each task item after its squad id (with names on, after the name from the name action); parallel squads must not share a file; required before any battle-brother). A squad whose battle-brothers and veterans have all stopped (known when the task item's name is the squad id or its brief says build squad <id>, or when its name came from the name action) no longer counts: listing it again gives WARN lines before the result instead of an ERROR. No builder may start on files another running builder is changing. begin with archmagos: true marks the run for the Archmagos Dominus (false clears the mark; omitted keeps it); the plugin spawns one only when the setting is on, the run is marked and 2 librarians finished. begin with vox_silence: true silences the run (omitted keeps a begun-again run's or a takeover's mark, else the session's /strategium-config vox-silence setting, off by default; false clears it): its attention and ask alarms neither sound nor notify (the clock and busy state are unchanged), its end plays one done, and begin and status print VOX SILENCE on. status ends with the archmagos, tiers, notify, sound, toast and names settings. redraft (no params) records the run's one redraft (in both plan paths; a second is refused) and sends the run back to Auspex; it makes the run's builder names obsolete. name (agent, squad?, again?) hands out the agent's lore name and answers NAME <name> or ERROR <reason>. It works only with names on (status shows NAMES on|off (<source>); /strategium-config names on|off|default or env STRATEGIUM_NAMES=1; off by default, and then it answers ERROR). agent is a roster agent; squad, a declared squad id, is required for battle-brother and veteran and refused for the other agents; again: true keeps a non-builder agent's persona; source (battle-brother and veteran only) is the name of a spawned builder of this run that is not corrupted: the new builder takes its surname. With names on, the name of every task item (and the label of an eval agent) must come from this action: a refusal says so, and slices adds a NAMES <squad>=<name>, ... line for the parallel squads. reuse (squad) lists up to 3 proven builders of this run that have ended and whose squad shares files, or a folder, with the squad (REUSE line, then a SEED line for the brief); it writes nothing. A task item or the call's context with a line Reuse: <agent id> that names a corrupted agent is blocked. rate (Captain only) stores your verdict on one agent of this run, by the agent id the task result shows: rating is proven, proven-regression (proven, but it added a new BLOCKING finding on the lines a penance touched) or corrupted (a reproduced BLOCKING finding, an apothecary survivor or fuzz crash, a red acceptance check, or a rule breach: a commit, git push, a gh write, or a write outside its worktree); evidence = 1-8 short items (finding IDs, the failing check, the breached rule); model and effort = what the agent ran on (the tier selector @task:medium is model @task, effort medium; effort default when none). Corrupted is final for that agent; with names on it also marks the squad's brother as fallen, provisionally: the squad falls at end unless a later builder replaces it. seal (lines: string[]) fills the cockpit's seal panel with the lines you are about to show for the seal that waits (its [seal] task in progress); the panel clears when that seal is granted. The plugin refuses librarian and archmagos spawns until a scout spawned after it has finished. On a run that spawned its archmagos, one more archmagos may be spawned. end writes the run's debrief (time per station, seals, squads, spawns) to <state dir>/debriefs and answers ENDED <key>, DEBRIEF <path> and summary lines; reported = {apothecary: {killed, survived, crashes}, review: {pass, fail, opened, fixed, not_reproduced}}: whole numbers from the agents' reports, shown only in the (reported) sections. report (date?) also ends with the TALLY and PROPOSE lines of <state dir>/tally.json (per model, effort and squad kind: proven, proven-regression, corrupted; PROPOSE names a heavier default tier for a kind whose tier keeps failing), or a WARN line when that file is unreadable; a report with a date shows none. end also adds the run's rated builders to <state dir>/tally.json and answers TALLY recorded <n> rating(s), or WARN TALLY not written: <reason>; nothing when no builder of a declared squad was rated.",
 		parameters: schema,
 		async execute(_id, input, _signal, _onUpdate, ctx) {
 			if (ctx?.agent?.kind === "sub" && input.action !== "signal") return text("ERROR strategium tool is for the main session only");
@@ -2468,7 +2482,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						if (bad) return text(bad);
 						const t = resolveTheatre(params.theatre ?? "none", roots);
 						if (t.error) return text(t.error);
-						return text(await beginRun(sid, params.key, t.name, params.booked, params.spent, params.takeover, params.archmagos, ctx, undefined, cleanVia(params.via)));
+						return text(await beginRun(sid, params.key, t.name, params.booked, params.spent, params.takeover, params.archmagos, ctx, undefined, cleanVia(params.via), params.vox_silence));
 					}
 					case "repo": {
 						const run = ownRun(sid);
@@ -2576,7 +2590,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						);
 					}
 					case "status":
-						return text(`${fullStatus(sid, roots)}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}`);
+						return text(`${fullStatus(sid, roots)}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
 					case "report":
 						return text(report(params.date));
 					case "end":
@@ -2605,7 +2619,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						}
 						try {
 							// ownRepo is passed even when undefined: that means "this session has no repo", unlike not passing it (keep or take the holder's).
-							const begun = await beginRun(sid, key, old.theatre, params.booked, undefined, undefined, undefined, ctx, { repo: old.repo }, via);
+							const begun = await beginRun(sid, key, old.theatre, params.booked, undefined, undefined, undefined, ctx, { repo: old.repo }, via, old.voxSilence);
 							return text(`${ended}\n${begun}`);
 						} catch (err) {
 							// The end cannot be undone and the claim on key stays ours, so the retry begin succeeds.
@@ -2619,11 +2633,13 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						if (err) alarmWarn(ctx, err);
 						// A silent call makes no sound; say so, so the Captain does not count on it.
 						const ch = channels(sid);
-						const silent = !notifyOn(sid)
-							? " (silent: notifications are off; /strategium-config notify on)"
-							: !ch.length
-								? " (silent: sound and toast are off; /strategium-config sound on or toast on)"
-								: ` (${ch.join(", ")})`;
+						const silent = readRun(sid)?.voxSilence
+							? " (silent: vox silence is on)"
+							: !notifyOn(sid)
+								? " (silent: notifications are off; /strategium-config notify on)"
+								: !ch.length
+									? " (silent: sound and toast are off; /strategium-config sound on or toast on)"
+									: ` (${ch.join(", ")})`;
 						return text(err ? `ERROR ${err}` : `ATTENTION ${msg}${silent}`);
 					}
 					case "notify": {
@@ -2750,7 +2766,9 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	pi.registerCommand("strategium", {
 		description: "Run one objective through the Strategium workflow: a ticket, a @file or \"free text\"",
 		handler: async (args, ctx) => {
-			const raw = (args ?? "").trim();
+			// --vox-silence before the objective turns Vox Silence on for this run only.
+			const quiet = /^--vox-silence(?:\s+|$)/.test((args ?? "").trim());
+			const raw = (args ?? "").trim().replace(/^--vox-silence(?:\s+|$)/, "");
 			// The objective: "free text" in quotes, @path to a spec or an approved plan, or a key (a ticket or a short name).
 			// A theatre name may follow. Free text needs the quotes: unquoted words would read as a key and a theatre.
 			// The command begins the run itself (the clock counts from here) and hands the Captain the objective.
@@ -2775,7 +2793,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			if (ownRun(sid)?.key === key) note = `Strategium run ${key} is already this session's run.`;
 			else {
 				try {
-					await beginRun(sid, key, theatre, undefined, undefined, undefined, undefined, ctx);
+					await beginRun(sid, key, theatre, undefined, undefined, undefined, undefined, ctx, undefined, undefined, quiet || undefined);
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);
 					notify(ctx, `Strategium could not begin run ${key}: ${end(message)} Fix that, then run /strategium <ticket> again.`, "warning");
@@ -2875,7 +2893,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 
 	subcommand("status", "Every Strategium run and its time", (_arg, ctx, sid) => notify(ctx, fullStatus(sid, roots)));
 
-	subcommand("config", "Show the Strategium settings; notify on|off sets this session's sounds and notifications; sound on|off and toast on|off pick the alarm's channels; volume <0-100> [preview] sets the alarm's volume (preview plays it); idle <min> sets the idle pause; archmagos on|off lets runs use the Archmagos Dominus; commit on|off asks before each commit in this session's runs; cockpit-key <key> sets the cockpit key from the next omp start; cockpit-theme <name> sets the cockpit's colours; relic on|off|default sets the worn relic look; servo-skull on|off|default sets the cockpit's model commentator; names on|off|default sets whether the plugin hands out and checks agent names; vault <absolute folder>|off|default sets the vault whose daily note records run events", (arg, ctx, sid) => {
+	subcommand("config", "Show the Strategium settings; notify on|off sets this session's sounds and notifications; sound on|off and toast on|off pick the alarm's channels; volume <0-100> [preview] sets the alarm's volume (preview plays it); idle <min> sets the idle pause; archmagos on|off lets runs use the Archmagos Dominus; vox-silence on|off silences this session's new runs' attention and ask alarms; commit on|off asks before each commit in this session's runs; cockpit-key <key> sets the cockpit key from the next omp start; cockpit-theme <name> sets the cockpit's colours; relic on|off|default sets the worn relic look; servo-skull on|off|default sets the cockpit's model commentator; names on|off|default sets whether the plugin hands out and checks agent names; vault <absolute folder>|off|default sets the vault whose daily note records run events", (arg, ctx, sid) => {
 		let conflict: { key: string; c: NonNullable<ReturnType<ExtensionAPI["getShortcutConflict"]>> } | undefined;
 		let preview = false;
 		if (arg !== undefined) {
@@ -2885,6 +2903,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const i = arg.match(/^idle\s+(\d+)$/);
 			const vo = arg.match(/^volume(?:\s+(\d+))?(\s+preview)?$/);
 			const a = arg.match(/^archmagos\s+(on|off)$/);
+			const vs = arg.match(/^vox-silence\s+(on|off)$/);
 			const c = arg.match(/^commit\s+(on|off)$/);
 			const k = arg.match(/^cockpit-key\s+(\S+)$/);
 			const th = arg.match(/^cockpit-theme\s+(\S+)$/);
@@ -2892,7 +2911,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const ca = arg.match(/^servo-skull\s+(on|off|default)$/);
 			const na = arg.match(/^names\s+(on|off|default)$/);
 			const va = arg.match(/^vault\s+(.+)$/);
-			if (!m && !so && !to && !i && !(vo && (vo[1] || vo[2])) && !a && !c && !k && !th && !re && !ca && !na && !va) throw new Error("config takes notify on|off or idle <min>, or archmagos on|off, or commit on|off, or sound on|off, or toast on|off, or volume <0-100> [preview], or cockpit-key <key>, or cockpit-theme <name>, or relic on|off|default, or servo-skull on|off|default, or names on|off|default, or vault <absolute folder>|off|default; the other settings live in ~/.omp/agent/.env (/skill:strategium-setup)");
+			if (!m && !so && !to && !i && !(vo && (vo[1] || vo[2])) && !a && !vs && !c && !k && !th && !re && !ca && !na && !va) throw new Error("config takes notify on|off or idle <min>, or archmagos on|off, or vox-silence on|off, or commit on|off, or sound on|off, or toast on|off, or volume <0-100> [preview], or cockpit-key <key>, or cockpit-theme <name>, or relic on|off|default, or servo-skull on|off|default, or names on|off|default, or vault <absolute folder>|off|default; the other settings live in ~/.omp/agent/.env (/skill:strategium-setup)");
 			if (m) notifyBySession.set(sid, m[1] === "on");
 			else if (so) soundBySession.set(sid, so[1] === "on");
 			else if (to) toastBySession.set(sid, to[1] === "on");
@@ -2904,6 +2923,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				}
 				preview = !!vo[2];
 			} else if (a) archmagosBySession.set(sid, a[1] === "on");
+			else if (vs) voxSilenceBySession.set(sid, vs[1] === "on");
 			else if (c) commitBySession.set(sid, c[1] === "on");
 			else if (th) {
 				const v = th[1].toLowerCase();
@@ -2975,6 +2995,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				`idle: ${idleState(sid)}`,
 				`archmagos: ${archmagosState(sid)}`,
 				`commit: ${commitState(sid)}`,
+				`vox-silence: ${voxSilenceState(sid)}`,
 				`cockpit-key: ${cockpitKey.key} (${cockpitKey.from})${next.key !== cockpitKey.key || next.from !== cockpitKey.from ? `; next omp start: ${next.key} (${next.from})` : ""}`,
 				`cockpit-theme: ${theme.name} (${theme.from})`,
 				`relic: ${relic.on ? "on" : "off"} (${relic.from})`,
@@ -3070,6 +3091,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						idleBySession,
 						archmagosBySession,
 						commitBySession,
+						voxSilenceBySession,
 					] as Map<string, unknown>[]) {
 						const v = m.get(prevSid);
 						if (v !== undefined) m.set(sid, v);

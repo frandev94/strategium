@@ -3440,3 +3440,21 @@ describe("renderDebrief", () => {
 		for (const r of renderDebrief("K-1", SUMMARY, 72, TRUE)) expect(r).not.toContain("\x1b[48;");
 	});
 });
+
+describe("vox silence marker", () => {
+	const MARK = "\u{f0581}";
+	test.each([100, 60])("a silenced run shows one volume-off glyph with the key at width %p", width => {
+		const top = (over: Partial<ViewInput>) => text({ glyphs: true, ...over }, width).split("\n").find(l => l.includes("K-1"))!;
+		expect(top({ voxSilence: true })).toContain(`${MARK} `);
+		expect(top({ voxSilence: true }).split(MARK)).toHaveLength(2);
+		expect(top({})).not.toContain(MARK);
+	});
+	test("without Nerd Font glyphs it is a plain symbol, never an emoji", () => {
+		const top = text({ voxSilence: true }).split("\n").find(l => l.includes("K-1"))!;
+		expect(top).toContain("⊘ K-1");
+		expect(top).not.toContain(MARK);
+	});
+	test("the marker never widens a row past the overlay width", () => {
+		for (const width of [100, 72, 60]) for (const l of renderCockpit(cockpitView(input({ voxSilence: true, glyphs: true, key: "K-".padEnd(80, "x") })), width, 0, TRUE)) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(width);
+	});
+});
