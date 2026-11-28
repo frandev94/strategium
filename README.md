@@ -170,7 +170,7 @@ Agents pick their model through omp's role aliases, so you choose the models onc
 modelRoles:
   plan: anthropic/claude-opus-5-5   # librarian, archmagos
   slow: anthropic/claude-opus-5-5   # inquisitor
-  task: anthropic/claude-sonnet-5-5 # apothecary, confessor without Codex; standard tier
+  task: anthropic/claude-sonnet-5-5 # apothecary, confessor without Codex; standard and heavy tiers, veteran
 ```
 
 The effort each agent asks for is in the table above. To move a single agent to another model, use `task.agentModelOverrides`, e.g. `inquisitor: anthropic/claude-sonnet-5-5`. During a run, `battle-brother` and `veteran` follow `STRATEGIUM_TIERS` instead: the hook's model replaces that override. The full recommended config and its reasons: [docs/models.md](docs/models.md); `/skill:strategium-setup` checks your roles against it.

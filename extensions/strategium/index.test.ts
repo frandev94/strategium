@@ -8324,11 +8324,11 @@ describe("cost tiers", () => {
 		});
 
 		test("an override from STRATEGIUM_TIERS, with the ignored entries", async () => {
-			process.env.STRATEGIUM_TIERS = "light=anthropic/claude-haiku-5-5:low; heavy=@task:high;bogus=@x;standard=";
+			process.env.STRATEGIUM_TIERS = "light=anthropic/claude-haiku-5-5:low; heavy=@slow:high;bogus=@x;standard=";
 			const s = setup();
 			await s.call({ action: "begin", key: "K-1" });
 			expect(await tiersLine(s)).toBe(
-				"TIERS light=anthropic/claude-haiku-5-5:low standard=@task:medium heavy=@task:high (STRATEGIUM_TIERS); ignored: bogus=@x, standard=",
+				"TIERS light=anthropic/claude-haiku-5-5:low standard=@task:medium heavy=@slow:high (STRATEGIUM_TIERS); ignored: bogus=@x, standard=",
 			);
 		});
 

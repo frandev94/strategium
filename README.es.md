@@ -170,7 +170,7 @@ Los agentes eligen modelo con los alias de rol de omp: eliges los modelos una ve
 modelRoles:
   plan: anthropic/claude-opus-5-5   # librarian, archmagos
   slow: anthropic/claude-opus-5-5   # inquisitor
-  task: anthropic/claude-sonnet-5-5 # apothecary, confessor sin Codex; nivel standard
+  task: anthropic/claude-sonnet-5-5 # apothecary, confessor sin Codex; niveles standard y heavy, veteran
 ```
 
 El effort que pide cada agente está en la tabla de arriba. Para llevar un solo agente a otro modelo, usa `task.agentModelOverrides`, p. ej. `inquisitor: anthropic/claude-sonnet-5-5`. Durante una run, `battle-brother` y `veteran` siguen `STRATEGIUM_TIERS`: el modelo del hook sustituye ese override. La config recomendada completa y sus motivos: [docs/models.md](docs/models.md) (en inglés); `/skill:strategium-setup` compara tus roles con ella.

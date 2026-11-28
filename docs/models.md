@@ -21,7 +21,7 @@ modelRoles:
   default: anthropic/claude-opus-5-5:medium   # main session, the Captain
   slow: anthropic/claude-opus-5-5:high        # inquisitor, omp's bundled reviewer
   plan: anthropic/claude-opus-5-5             # librarian, archmagos, plan mode
-  task: anthropic/claude-sonnet-5-5           # apothecary, confessor without Codex; standard tier
+  task: anthropic/claude-sonnet-5-5           # apothecary, confessor without Codex; standard and heavy tiers, veteran
   smol: anthropic/claude-haiku-5-5            # scout, sonic
   tiny: anthropic/claude-haiku-5-5:low        # session titles, memory
   widget: anthropic/claude-haiku-5-5:low      # background-job widgets
@@ -71,7 +71,7 @@ The plan gives every squad a cost tier, and the plugin sets each `battle-brother
 
 `light` uses `medium`, not `low`, for the reason in the Haiku note above. `light` needs the `smol` role: with `smol` unset it inherits `default` and runs on your main model.
 
-**Effort.** omp takes, in order, a per-call `effort`, then an explicit `:level` on the model, then the agent's `thinkingLevel`. So the tier's level beats `battle-brother`'s own `medium`, and `task.maxEffort` does not cap it (it only bounds the per-call `effort` hint). An outer suffix such as `@slow:high` also wins over a suffix on the role itself.
+**Effort.** omp takes, in order, a per-call `effort`, then an explicit `:level` on the model, then the agent's `thinkingLevel`. So the tier's level beats `battle-brother`'s own `medium`, and `task.maxEffort` does not cap it (it only bounds the per-call `effort` hint). An outer suffix such as `@task:high` also wins over a suffix on the role itself.
 
 **Ladder.** A squad's first battle-brother runs on its planned tier; each later one for the same squad (its penance) runs one tier up, capped at heavy, and the `veteran` runs on heavy. Implementers (`battle-brother`, `veteran`) never use the `slow` role by default. Reviewers (`inquisitor`, `confessor`, `security-reviewer`) and the other agents keep their own models.
 
