@@ -1,3 +1,19 @@
+## [0.2.68] - 2026-11-28
+
+### 🚀 Features
+
+- *(guard)* Vox Silence keeps the PR a draft and the ticket in progress
+
+### 🐛 Bug Fixes
+
+- *(guard)* A linear per-command Vox Silence walk
+- *(guard)* Linear flag clusters and /graphql in the Vox Silence walk
+
+### 📚 Documentation
+
+- Vox Silence seals, draft PR and stand down
+- What the Vox Silence guard refuses, the final line and the checkbox
+- Vox Silence guard list wording
 ## [0.2.67] - 2026-11-28
 
 ### 🚀 Features
