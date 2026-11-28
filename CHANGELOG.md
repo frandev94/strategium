@@ -1,3 +1,18 @@
+## [0.2.67] - 2026-11-28
+
+### 🚀 Features
+
+- *(timer)* Under Vox Silence an ask becomes a recorded decision
+
+### 🐛 Bug Fixes
+
+- *(timer)* A consent ask under Vox Silence stands down
+
+### 📚 Documentation
+
+- The Vox Silence log
+- Consent asks stand down under Vox Silence; one comment per station
+- *(theatre)* With no ticket yet, the vox log goes to the muster file
 ## [0.2.66] - 2026-11-28
 
 ### 🚀 Features
