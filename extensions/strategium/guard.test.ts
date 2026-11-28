@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bashBlock, checkSlices, editTargets, endedAgents, sliceWarnings } from "./index";
+import { bashBlock, checkSlices, editTargets, endedAgents, sliceWarnings, voxBlock } from "./index";
 
 // The edit tool has five wire contracts; the guard must see the file in every one of them,
 // or the Captain edits the repository it is not allowed to touch.
@@ -333,4 +333,96 @@ describe("git with many global options (#102)", () => {
 	test.each([`git ${"-c a=b ".repeat(9)}checkout .`, `git ${"-c a=b ".repeat(8)}checkout .`, `git ${"-c a=b ".repeat(30)}reset --hard`])(
 		"blocks %s", cmd => expect(bashBlock(cmd)).toContain(WRITE_MSG));
 	test("a plain git with options stays allowed", () => expect(bashBlock("git -C x log")).toBeUndefined());
+});
+
+// Vox Silence (#184): the user is away, so the Captain's own bash may not do what only the user decides.
+describe("Vox Silence guard (#184)", () => {
+	const VOX = "Vox Silence";
+	const refused = [
+		"gh pr ready 5", "gh pr ready", "gh pr merge 5 --merge --delete-branch", "gh pr merge", "gh -R o/r pr merge 5", "gh pr merge 5 -R o/r", "gh pr -R o/r ready 5", "gh --repo=o/r pr ready", '"gh" "pr" "merge" 5',
+		"glab mr merge 5", "glab mr update 5 --ready", "glab mr update --ready=true 5", "glab -R o/r mr merge 5", "/usr/bin/gh pr merge 1", "C:\\tools\\gh.exe pr ready 1", "GH_TOKEN=x gh pr merge 1", "env -u A gh pr merge 1", "sudo gh pr ready",
+		"cd x && gh pr merge 1", "echo a; gh pr ready 1", "true | gh pr merge 1", "(gh pr merge 1)", "echo $(gh pr merge 1)", "echo `gh pr merge 1`", "if x; then gh pr merge 1; fi", "gh pr create\ngh pr ready 1",
+		"gh pr merge 1 <<EOF\nbody\nEOF", "gh \\\npr merge 1", "gh \\\r\npr merge 1", "g\\h pr merge 1", "gh pr m\\erge 1", "> /dev/null gh pr merge 1", "2>&1 gh pr merge 1", "gh pr merge 1 2>&1", "gh pr merge 1>/dev/null", "gh pr merge 1 &>/dev/null",
+		"bash -c 'gh pr merge 1'", 'sh -c "cd x; gh pr ready 1"', "bash -lc 'gh pr merge 1'", "bash -ec 'gh pr merge 1'", "eval gh pr merge 1", "eval 'gh pr ready 1'", "cmd /c gh pr merge 1", "cmd /C gh pr merge 1", 'CMD.EXE /c "gh pr merge 1"', "pwsh -c gh pr merge 1", "powershell -Command gh pr ready 1",
+		"bash -c \"bash -c 'gh pr merge 1'\"", "bash -c \"bash -c \\\"bash -c 'gh pr merge 1'\\\"\\\"\"",
+		"bash <<X\ngh pr merge 1\nX", "bash <<< 'gh pr merge 1'", "echo 'gh pr merge 1' | bash", "echo x | sh", "echo x | sudo bash -s", "bash -s <<< x",
+		"gh issue close 4", "gh issue reopen 4", "glab issue close 4", "gh -R o/r issue close 4", "gh auth refresh -s project", "gh auth refresh",
+		"git push --force", "git push -f origin x", "git push --force-with-lease origin x", "git push --force-if-includes", "git push -uf origin x", "git push --mirror", "git push origin +feat", "git -C x push -f", "git -c a=b push -f", "git --git-dir x push -f", "git --work-tree x push -f", "git --git-dir x --work-tree y push origin main",
+		"git push origin main", "git push origin HEAD:main", "git push origin feat:refs/heads/master", "git push origin refs/heads/main", "git push -u origin master",
+		"gh api repos/o/r/pulls/5/merge -X PUT", "glab api projects/1/merge_requests/5/merge -X PUT", "gh api graphql -f query='mutation{mergePullRequest(input:{})}'", "gh api graphql -f query='mutation{markPullRequestReadyForReview(input:{})}'", "gh api graphql -f query='mutation{closeIssue(input:{})}'", "gh api graphql -f query='mutation{reopenIssue(input:{})}'",
+		"gh api graphql --input - <<EOF\n{\"query\":\"mutation{closeIssue(input:{})}\"}\nEOF", "echo $'\\'' <<Z\n\"\nZ\ngh pr merge 1\n\"x\"", "echo $'a\\'b' ; gh pr merge 1 ; echo 'x'",
+	];
+	test.each(refused)("refuses %s under Vox Silence and names it", cmd => expect(voxBlock(cmd, false)).toContain(VOX));
+	test.each(refused)("lets %s through in a run without Vox Silence", cmd => expect(String(bashBlock(cmd))).not.toContain(VOX));
+
+	const allowed = [
+		"gh pr create --draft --title t", "gh pr view 5", "gh pr list", "gh issue view 4", "gh issue comment 4 -b 'gh pr merge'", "gh pr create --body 'run gh pr ready later'",
+		"gh pr create --body-file - <<EOF\ngh pr merge 1\ngh pr ready\nEOF", "echo gh pr merge", "grep 'gh pr ready' f", "git push origin feat/184-vox-seals", "git push -u origin feat/main", "git push", "git log", "git push origin feat:feat",
+		"gh auth status", "glab mr create --draft", "glab mr update 5 --title x", "gh api repos/o/r/issues/4/comments", "gh project item-edit --id I --project-id P --field-id F --number 5",
+		"gh pr ready 5 --undo", "gh pr ready --undo 5", "bash script.sh", "echo x | bash script.sh", "bash -n script.sh", "cat f | grep x", "echo 'gh pr merge' | cat",
+		"gh api graphql -f query='query{viewer{login}}'", "gh api -X POST repos/o/r/issues/4/issue-field-values --input - <<EOF\n{\"x\":\"closeIssue\"}\nEOF",
+		"cat <<EOF\ngh api graphql closeIssue\nEOF\ngh api graphql -f query='query{x}'", "gh api x;gh api y", "cmd /c echo hi", "eval echo hi", "pwsh -c Get-Date",
+		"gh project item-edit --id I --project-id P --field-id F --single-select-option-id O", "gh api graphql -f query='mutation{updateProjectV2ItemFieldValue(input:{})}'",
+	];
+	test.each(allowed)("allows %s under Vox Silence before the builders launch", cmd => expect(voxBlock(cmd, false)).toBeUndefined());
+
+	const status = [
+		"gh project item-edit --id I --project-id P --field-id F --single-select-option-id O", "gh project item-edit --single-select-option-id=O --id I",
+		"gh api graphql -f query='mutation{updateProjectV2ItemFieldValue(input:{})}'", "gh api graphql --input - <<EOF\n{\"query\":\"mutation{updateProjectV2ItemFieldValue(input:{})}\"}\nEOF",
+	];
+	test.each(status)("refuses the Project status write %s once builders launched", cmd => expect(voxBlock(cmd, true)).toContain(VOX));
+	test.each(status)("allows the Project status write %s before builders launch", cmd => expect(voxBlock(cmd, false)).toBeUndefined());
+
+	test("a Project number write stays allowed once builders launched", () =>
+		expect(voxBlock("gh project item-edit --id I --project-id P --field-id F --number 5", true)).toBeUndefined());
+
+	test("a heredoc body of another command never counts as the api call's query", () =>
+		expect(voxBlock("cat <<EOF\nupdateProjectV2ItemFieldValue closeIssue\nEOF\ngh api graphql -f query='query{x}'", true)).toBeUndefined());
+
+	test.each([
+		"bash -c \"bash -c 'echo hi'\"", "bash -c \"bash -c \\\"bash -c 'echo hi'\\\"\"",
+	])("allows the harmless nesting %s", cmd => expect(voxBlock(cmd, false)).toBeUndefined());
+
+	test("three levels of nested shells are still read down to the command", () =>
+		expect(voxBlock("bash -c \"bash -c \\\"bash -c 'gh pr merge 1'\\\"\"", false)).toContain("merge a PR"));
+
+	test.each([
+		"gh api /graphql -f query='mutation{closeIssue(input:{})}'", "gh api https://api.github.com/graphql -f query='mutation{mergePullRequest(input:{})}'",
+		"bash -c -- 'gh pr merge 1'", "echo a#b; gh pr merge 1", "cat <<EOF\ngh pr merge 1", "cat <<EOF\n$(gh pr merge 1)\nEOF", "cat <<EOF\n`gh pr merge 1`\nEOF",
+		"cat <<EOF\nx $(echo $(gh pr merge 1))\nEOF", "$'g\\x68' pr merge 1", "$'g\\150' pr merge 1", "gh pr merge 1 # note", "echo ok\n# c\ngh pr merge 1",
+	])("refuses %s under Vox Silence (penance 2)", cmd => expect(voxBlock(cmd, false)).toContain(VOX));
+
+	test.each([
+		"# gh pr merge 1", "echo x # gh pr merge 1", "echo hi # ; gh pr merge 1", "cat <<'EOF'\n$(gh pr merge 1)\nEOF", "cat <<EOF\n$(echo hi)\nEOF", "echo \\$'a\\'b' ; gh pr merge 1 ; echo 'x'",
+		"gh api graphql -f query='query{x}' -F n=1", "bash -c -- 'echo hi'",
+	])("allows %s under Vox Silence (penance 2)", cmd => expect(voxBlock(cmd, false)).toBeUndefined());
+
+	test("the refusal says where to record the stand down", () =>
+		expect(voxBlock("gh pr merge 1", false)).toContain("last line of the Extraction station's vox log"));
+
+	test.each([
+		["long push flag word", "git push -" + "f".repeat(40000) + "1"], ["long shell flag word", "bash -" + "c".repeat(40000) + "1 x"],
+		["distinct heredoc terminators", Array.from({ length: 12000 }, (_, k) => `<<a${k}\n`).join("")], ["substitutions", "cat <<E\n" + "$(".repeat(20000) + "\nE"],
+		["comments", "#a\n".repeat(30000)], ["hashes", "a #".repeat(20000)], ["ansi quotes", "$'\\x".repeat(10000)], ["graphql words", "gh api /graphql".repeat(5000)],
+	])("scans hostile %s in under 100 ms (penance 2)", (_n, cmd) => {
+		const t0 = performance.now();
+		voxBlock(cmd, true);
+		expect(performance.now() - t0).toBeLessThan(100);
+	});
+
+	test("four levels of nested shells are refused whatever is inside", () =>
+		expect(voxBlock("bash -c \"bash -c \\\"bash -c \\\\\\\"bash -c 'echo hi'\\\\\\\"\\\"\\\"\"", false)).toContain("nest shells"));
+
+	test.each([
+		["gh heads", "gh ".repeat(15000)], ["gh options", "gh pr -R ".repeat(5000)], ["git options", "git -c a ".repeat(5000)], ["push refspecs", "git push " + "a:b ".repeat(10000)],
+		["wrappers", "time ".repeat(8000)], ["nested shells", "bash -c ".repeat(6000)], ["quotes", "'a' ".repeat(12000)], ["open quote", "gh '" + "x ".repeat(20000)],
+		["separators", "gh;".repeat(15000)], ["api", "gh api ".repeat(8000)], ["heredoc openers", "<<x\n".repeat(12500)],
+		["api commands", "gh api x;".repeat(20000)], ["api lines", "gh api x\n".repeat(20000)], ["graphql lines", "gh api graphql x\n".repeat(10000)],
+		["redirects", "> a ".repeat(15000)], ["continuations", "\\\n".repeat(20000)], ["pipes", "a | ".repeat(15000)], ["evals", "eval ".repeat(12000)], ["escapes", "\\a".repeat(20000)],
+		["heredoc bodies", "gh api graphql <<E\n" + "x\n".repeat(30000)],
+	])("scans hostile %s in under 100 ms", (_n, cmd) => {
+		const t0 = performance.now();
+		voxBlock(cmd, true);
+		expect(performance.now() - t0).toBeLessThan(100);
+	});
 });
