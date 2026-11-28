@@ -199,13 +199,16 @@ function readSkill(file: string): string | undefined {
 	}
 }
 
-/** One frontmatter value: quotes removed, or a trailing ` # comment` cut; a BOM before the fence is ignored. */
-function frontValue(text: string, key: string): string | undefined {
-	const fm = text.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
-	const raw = fm?.[1].match(new RegExp(`^${key}:[ \\t]*(.*?)[ \\t]*$`, "m"))?.[1];
-	if (raw === undefined) return undefined;
-	const quoted = raw.match(/^(["'])(.*?)\1/);
-	return quoted ? quoted[2] : raw.replace(/\s+#.*$/, "");
+/** A SKILL.md's frontmatter as omp reads it (Bun's YAML parser; a BOM before the fence is ignored); undefined when absent or broken. */
+function frontmatter(text: string): Record<string, unknown> | undefined {
+	const block = text.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1];
+	if (block === undefined) return undefined;
+	try {
+		const data = Bun.YAML.parse(block);
+		return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>` (it needs a description, as omp requires for user skills); `none` has no skill. Either prefix may be spelled out. */
@@ -220,9 +223,10 @@ function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?:
 		const text = readSkill(file);
 		if (text === undefined) continue;
 		if (!skill.startsWith("theatre-")) return { name, skill };
-		if (!frontValue(text, "description")) continue;
-		const declared = frontValue(text, "name");
-		if (declared !== undefined && declared !== "" && declared !== skill) return { name, error: `ERROR theatre ${name}: ${file} declares name ${JSON.stringify(declared)}, not ${skill}: omp loads skills by that name` };
+		const front = frontmatter(text);
+		if (typeof front?.description !== "string" || !front.description.trim()) continue;
+		const declared = typeof front.name === "string" && front.name.trim() ? front.name.trim() : skill;
+		if (declared !== skill) return { name, error: `ERROR theatre ${name}: ${file} declares name ${JSON.stringify(declared)}, not ${skill}: omp loads skills by that name` };
 		return { name, skill };
 	}
 	return { name, error: `ERROR unknown theatre ${name}: no ${tries.map(([skill, root]) => path.join(root, skill, "SKILL.md")).join(", no ")}` };

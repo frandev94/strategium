@@ -647,6 +647,49 @@ describe("the /strategium command", () => {
 				expect(await begin(roots, "nodesc")).toContain("ERROR unknown theatre nodesc");
 			});
 
+			test.each([
+				["a description on the next line counts", "name: theatre-y\ndescription:\n  a long one", true],
+				["a folded description counts", "description: >\n  a long\n  one", true],
+				["an empty `name:` with a comment uses the folder name", "name: # x\ndescription: x", true],
+				["an empty `description:` with a comment is missing", "name: theatre-y\ndescription: # x", false],
+				["a non-string name uses the folder name", "name: 123\ndescription: x", true],
+				["a numeric description is missing", "description: 123", false],
+				["a blank description is missing", "description: \"  \"", false],
+				["broken YAML is missing, not a throw", "name: [\ndescription: x", false],
+			])("%s (N11)", async (_label, front, found) => {
+				const roots = skillRoots([], []);
+				skill(roots.user[0], "y", front);
+				expect(await begin(roots, "y")).toContain(found ? "skill://theatre-y" : "ERROR unknown theatre y");
+			});
+
+			test("from a repo subdirectory the repo root's .omp/skills is searched (N12/A5)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "repo", ".git"), { recursive: true });
+				mkdirSync(join(root, "repo", "sub", "deep"), { recursive: true });
+				skill(join(root, "repo", ".omp", "skills"), "r");
+				const roots = defaultSkillRoots(join(root, "repo", "sub", "deep"), join(root, "home"), join(root, "agent"));
+				expect(await begin(roots, "r")).toContain("skill://theatre-r");
+			});
+
+			test("a .git file (a worktree) stops the walk too (N12/A4)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "top", "wt", "sub"), { recursive: true });
+				writeFileSync(join(root, "top", "wt", ".git"), "gitdir: elsewhere\n");
+				skill(join(root, "top", ".omp", "skills"), "up");
+				const roots = defaultSkillRoots(join(root, "top", "wt", "sub"), join(root, "home"), join(root, "agent"));
+				expect(roots.user).not.toContain(join(root, "top", ".omp", "skills"));
+				expect(await begin(roots, "up")).toContain("ERROR unknown theatre up");
+			});
+
+			test("ancestor folders come before the user folders (N12/A2)", async () => {
+				const root = tree();
+				mkdirSync(join(root, "repo", ".git"), { recursive: true });
+				skill(join(root, "repo", ".omp", "skills"), "x");
+				skill(join(root, "agent", "skills"), "x", "name: wrong\ndescription: x");
+				const roots = defaultSkillRoots(join(root, "repo"), join(root, "home"), join(root, "agent"));
+				expect(await begin(roots, "x")).toContain("skill://theatre-x");
+			});
+
 			test("a BOM, a quoted name and a trailing comment are read like omp does (N9, N10)", async () => {
 				const roots = skillRoots([], []);
 				mkdirSync(join(roots.user[0], "theatre-q"), { recursive: true });
