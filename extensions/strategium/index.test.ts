@@ -1476,7 +1476,7 @@ describe("the Captain's limits", () => {
 			claim(s.dir, "K-3", "sess-0002");
 			await s.call({ action: "slices", slices: [sq("S0")] });
 			for (const key of ["K-2", "K-3"])
-				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toBe(`ERROR squad S1 key ${key} is not held by this session: begin or switch to it first`);
+				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toBe(`ERROR squad S1 key ${key} is not held by this session: today only the run's key (K-1) or a key this session already claims`);
 			expect(await s.call({ action: "status" })).not.toContain("SQUAD ");
 			expect(await s.call({ action: "slices", slices: [sq("S0")] })).toBe("SQUADS S0 (parallel)");
 		});
@@ -1486,6 +1486,12 @@ describe("the Captain's limits", () => {
 			await s.call({ action: "begin", key: "K-1" });
 			for (const key of [" K-2", "K-2\n", "x".repeat(65)])
 				expect(await s.call({ action: "slices", slices: [sq("S1", key)] })).toStartWith("ERROR bad key on squad S1");
+		});
+
+		test("a squad may tag the run's own key even when it is not a valid KEY", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "  odd key " });
+			expect(await s.call({ action: "slices", slices: [sq("S1", "  odd key ")] })).toBe("SQUADS S1 (parallel)");
 		});
 	});
 
@@ -1522,6 +1528,31 @@ describe("the Captain's limits", () => {
 			await s.call({ action: "repo", repo: s.dir });
 			return s;
 		};
+
+		const keyed = { ...a, key: "K-2" };
+
+		test("a stopped squad of another ticket keeps its key in status and the debrief", async () => {
+			const s = await start();
+			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "slices", slices: [keyed] });
+			launch(s, [brother("S1gDeviceSite", a.id)], ["S1gDeviceSite"]);
+			end(s, "S1gDeviceSite");
+			expect(await s.call({ action: "status" })).toContain("SQUAD S1g-device-site key K-2");
+			await s.call({ action: "end" });
+			const dir = join(s.dir, "debriefs");
+			expect(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).toContain("| S1g-device-site (key K-2) |");
+		});
+
+		test("re-declaring a stopped squad with another key warns and keeps the recorded one", async () => {
+			const s = await start();
+			claim(s.dir, "K-2", "sess-0001");
+			await s.call({ action: "slices", slices: [keyed] });
+			launch(s, [brother("S1gDeviceSite", a.id)], ["S1gDeviceSite"]);
+			end(s, "S1gDeviceSite");
+			const out = await s.call({ action: "slices", slices: [a] });
+			expect(out).toContain("WARN squad S1g-device-site is stopped and keeps its key K-2; the key of this declaration (the run's) is ignored");
+			expect(await s.call({ action: "status" })).toContain("SQUAD S1g-device-site key K-2");
+		});
 
 		test("a stopped squad still listed is a warning, while a running one is an error", async () => {
 			const s = await start();

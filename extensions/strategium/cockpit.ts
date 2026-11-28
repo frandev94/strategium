@@ -458,7 +458,7 @@ export function cockpitView(input: ViewInput) {
 		const glyph = mark([...(input.deployed ?? [])].findLast(([, d]) => d.squad === id)?.[0]); // the newest deployed agent, the one Enter opens
 		const own = [...(input.slices ?? []), ...(input.stopped ?? [])].find(s => s.id === id)?.key;
 		const at = own !== undefined && own !== input.key ? ` key ${oneLine(own)}` : ""; // another ticket's squad says so; the run's own key stays silent
-		const who = b ? `${oneLine(b.name)}${badges(b)}${glyph} · squad ${oneLine(id)}${at} ${state}` : `squad ${oneLine(id)}${at}${glyph} ${state}`;
+		const who = b ? `${oneLine(b.name)}${badges(b)}${glyph} · squad ${oneLine(id)} ${state}${at}` : `squad ${oneLine(id)}${glyph} ${state}${at}`;
 		return { id, key: `squad:${id}`, kind, mark: MARK[kind], text: label(input.notes[id]?.veteran ? ic.veteran : ic.brother, who) };
 	});
 

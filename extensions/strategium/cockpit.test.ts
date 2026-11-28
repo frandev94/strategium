@@ -220,7 +220,7 @@ describe("view", () => {
 
 	test("a squad shows its key only when it differs from the run's", () => {
 		const t = text({ phases: phases(["[battle-brother] Build squad a", "in_progress"]), slices: [{ id: "a", key: "K-2" }, { id: "b", key: "K-1" }, { id: "c" }], notes: {} });
-		expect(t).toContain("squad a key K-2 awaiting deployment");
+		expect(t).toContain("squad a awaiting deployment key K-2");
 		expect(t).toContain("squad b awaiting deployment");
 		expect(t).toContain("squad c awaiting deployment");
 	});
