@@ -31,7 +31,7 @@ import {
 	type Ev,
 	type Via,
 } from "./timer";
-import { todoItem } from "../../skills/strategium/todo";
+import { glyphsFromEnv, todoItem } from "../../skills/strategium/todo";
 import { debrief, type AgentCost, type Reported } from "./debrief";
 import { answer, cut, missionFacts, servoSkullFacts, chars, due, parseAlias, parseEvery, stateHash, summarize, type Complete, type ServoSkullReply } from "./servo-skull";
 import { volume } from "../../alarm/vox";
@@ -79,7 +79,7 @@ type Run = {
 	hidden?: string[];
 	slices?: Slice[];
 	launched?: true;
-	announced?: string[]; // the squad ids the todo was last told about (see the slices action)
+	announced?: Record<string, string>; // squad id → the todo item appended for it (see the slices action)
 	agents?: Record<string, Slice>;
 	stopped?: Slice[];
 	closedBy?: "shutdown";
@@ -794,7 +794,7 @@ function begin(sid: string, key: string, theatre: string, booked?: number, spent
 	const keep = mine?.key === key ? mine : undefined;
 	// Begun again on the same key, every stored field stays except the booking mode. A takeover keeps the run's state too, but not the old session's hidden tools, shutdown mark or idle pause.
 	const { untimed: _u, ...own }: Partial<Run> = keep ?? other ?? {};
-	const { hidden: _h, closedBy: _c, idle: _i, ...rest } = own;
+	const { hidden: _h, closedBy: _c, idle: _i, announced: _a, ...rest } = own;
 	// A takeover claims the held keys of the run it takes with the same id; one it cannot claim leaves the run.
 	const taken = keep ? rest : adopt(rest, sid, takeover);
 	// The taken run's builders ran in the other session: none runs here, so its squads are stopped, as in the plan-approve hand-off.
@@ -3257,16 +3257,16 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						lines.push(`SQUADS ${live.map(s => s.id + (s.parallel || s.tier || foreign(run, s) ? ` (${[foreign(run, s) && `key ${s.key}`, s.parallel && "parallel", s.tier].filter(Boolean).join(", ")})` : "")).join(", ") || "none"}`);
 						let next: Run = { ...run, slices: live, launched: undefined };
 						// The todo follows the squads: what changed since the last announcement. A stopped squad keeps its (done) item.
-						const told = run.announced ?? [];
-						const glyphs = process.env.STRATEGIUM_GLYPHS === "1";
-						const items = (ids: string[]) => ids.map(id => todoItem("battle-brother", id, glyphs));
-						const added = live.map(s => s.id).filter(id => !told.includes(id));
-						const gone = told.filter(id => !slices.some(s => s.id === id) && !stopped.some(d => d.id === id));
+						// `announced` holds the literal items appended, so rm names exactly them (an older run stored plain ids).
+						const told: Record<string, string> = Array.isArray(run.announced) ? Object.fromEntries(run.announced.map(id => [id, todoItem("battle-brother", id, glyphsFromEnv())])) : (run.announced ?? {});
+						const added = live.map(s => s.id).filter(id => !(id in told));
+						const gone = Object.keys(told).filter(id => !slices.some(s => s.id === id) && !stopped.some(d => d.id === id));
 						let todo = "";
 						if (added.length || gone.length) {
-							const calls = [...(added.length ? [{ op: "append", phase: "Skirmish", items: items(added) }] : []), ...(gone.length ? [{ op: "rm", task: items(gone) }] : [])];
+							const fresh = Object.fromEntries(added.map(id => [id, todoItem("battle-brother", id, glyphsFromEnv())]));
+							const calls = [...(added.length ? [{ op: "append", phase: "Skirmish", items: Object.values(fresh) }] : []), ...(gone.length ? [{ op: "rm", task: gone.map(id => told[id]) }] : [])];
 							todo = `TODO ${JSON.stringify(calls)}`;
-							next = { ...next, announced: [...told.filter(id => !gone.includes(id)), ...added] };
+							next = { ...next, announced: { ...Object.fromEntries(Object.entries(told).filter(([id]) => !gone.includes(id))), ...fresh } };
 						}
 						// Each live parallel squad's first Brother, reused until it has spawned; a squad whose Brother has spawned is skipped.
 						// Synchronous from ownRun to writeRun, like `name`, so parallel calls cannot hand out one name twice.
@@ -3687,7 +3687,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					const handed = adopt(moved, sid, prevSid);
 					// omp cancelled the old session's background agents: none runs any more.
 					// The old session's station is not where the fresh one starts.
-					writeRun(follow(settle({ ...handed, sid, where: undefined }, {}, Object.values(moved.agents ?? {})), sid).run);
+					writeRun(follow(settle({ ...handed, sid, where: undefined, announced: undefined }, {}, Object.values(moved.agents ?? {})), sid).run);
 					// The cockpit in memory is the moved run's: the next draw saves it under the new sid.
 					if (cockpit.key === moved.key) {
 						cockpit.dirty = true;

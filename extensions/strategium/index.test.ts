@@ -1430,7 +1430,7 @@ describe("the Captain's limits", () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });
 		await s.call({ action: "repo", repo: s.dir });
-		expect(await s.call({ action: "slices", slices: disjoint })).toStartWith("SQUADS S1 (parallel), S2 (parallel)");
+		expect(await s.call({ action: "slices", slices: disjoint })).toBe("SQUADS S1 (parallel), S2 (parallel)\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\",\"[battle-brother] S2\"]}]");
 		expect(toolCall(s, "task", brothers(1))?.reason).toContain("launch every parallel squad (S1, S2) in one task call; this call has 1 battle-brother(s).");
 		expect(toolCall(s, "task", brothers(2))).toBeUndefined();
 		expect(toolCall(s, "task", brothers(1))).toBeUndefined();
@@ -1519,7 +1519,7 @@ describe("the Captain's limits", () => {
 			const s = setup();
 			await s.call({ action: "begin", key: "K-1" });
 			await s.call({ action: "hold", key: "K-2" });
-			expect(await s.call({ action: "slices", slices: [sq("S1", "K-2"), sq("S2", "K-1"), sq("S3")] })).toStartWith("SQUADS S1 (key K-2, parallel), S2 (parallel), S3 (parallel)");
+			expect(await s.call({ action: "slices", slices: [sq("S1", "K-2"), sq("S2", "K-1"), sq("S3")] })).toBe("SQUADS S1 (key K-2, parallel), S2 (parallel), S3 (parallel)\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\",\"[battle-brother] S2\",\"[battle-brother] S3\"]}]");
 			const status = await s.call({ action: "status" });
 			expect(status).toContain("SQUAD S1 key K-2");
 			expect(status).not.toContain("SQUAD S2");
@@ -1547,7 +1547,7 @@ describe("the Captain's limits", () => {
 		test("a squad may tag the run's own key even when it is not a valid KEY", async () => {
 			const s = setup();
 			await s.call({ action: "begin", key: "  odd key " });
-			expect(await s.call({ action: "slices", slices: [sq("S1", "  odd key ")] })).toStartWith("SQUADS S1 (parallel)");
+			expect(await s.call({ action: "slices", slices: [sq("S1", "  odd key ")] })).toBe("SQUADS S1 (parallel)\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\"]}]");
 		});
 	});
 
@@ -1978,6 +1978,18 @@ describe("the run follows an approved plan", () => {
 		await emit(s, "session_switch", { reason: "new" }, ctx);
 	};
 	const movedRun = (dir: string) => JSON.parse(readFileSync(join(dir, "runs", "sess-B.json"), "utf8"));
+
+	test("after the hand-off the same squads are announced again: the new session's todo is rebuilt (#200)", async () => {
+		const { s, sm, ctx } = await owner();
+		const sq = [{ id: "S1", parallel: false, files: ["a.ts"] }];
+		const line = 'TODO [{"op":"append","phase":"Skirmish","items":["[battle-brother] S1"]}]';
+		expect((await s.call({ action: "slices", slices: sq })).split("\n").at(-1)).toBe(line);
+		expect(await s.call({ action: "slices", slices: sq })).toBe("SQUADS S1");
+		await approve(s, sm, ctx);
+		expect(movedRun(s.dir).announced).toBeUndefined();
+		const after = (await s.tool.execute("id", { action: "slices", slices: sq }, undefined, undefined, ctx)).content[0].text;
+		expect(after.split("\n").at(-1)).toBe(line);
+	});
 
 	test("the move carries the plan-mode agents' live rows, keeping the newer row on a clash", async () => {
 		const { s, sm, ctx } = await owner();
@@ -2888,6 +2900,17 @@ describe("tools, begin and end", () => {
 			const b = setup("sess-0002", a.dir);
 			await b.call({ action: "begin", key: "K-1", takeover: "sess-0001" });
 			expect(await b.call({ action: "status" })).toContain(`repo=${a.dir}`);
+		});
+
+		test("a takeover starts a new announcement: the squads are announced again in the new session (#200)", async () => {
+			const a = setup("sess-0001");
+			await a.call({ action: "begin", key: "K-1" });
+			await a.call({ action: "repo", repo: a.dir });
+			const sq = [{ id: "S1", parallel: false, files: ["a.ts"] }];
+			expect(await a.call({ action: "slices", slices: sq })).toContain("TODO ");
+			const b = setup("sess-0002", a.dir);
+			await b.call({ action: "begin", key: "K-1", takeover: "sess-0001" });
+			expect(await b.call({ action: "slices", slices: sq })).toContain("TODO ");
 		});
 
 		test("a takeover keeps the run's state and its cockpit; only sid changes, the old session's files go", async () => {
@@ -8381,7 +8404,7 @@ describe("cost tiers", () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });
 		await s.call({ action: "repo", repo: s.dir });
-		expect(await s.call({ action: "slices", slices: squads })).toStartWith("SQUADS S1 (parallel, light), S2 (parallel, heavy), S3");
+		expect(await s.call({ action: "slices", slices: squads })).toBe("SQUADS S1 (parallel, light), S2 (parallel, heavy), S3\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\",\"[battle-brother] S2\",\"[battle-brother] S3\"]}]");
 		expect(await s.call({ action: "slices", slices: squads.map(({ tier: _t, ...q }) => q) })).toBe("SQUADS S1 (parallel), S2 (parallel), S3");
 	});
 
@@ -8531,7 +8554,7 @@ describe("cost tiers", () => {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });
 		await s.call({ action: "repo", repo: s.dir });
-		expect(await s.call({ action: "slices", slices: [{ id: "S1", parallel: false, files: ["a.ts"], tier: "light" }] })).toStartWith("SQUADS S1 (light)");
+		expect(await s.call({ action: "slices", slices: [{ id: "S1", parallel: false, files: ["a.ts"], tier: "light" }] })).toBe("SQUADS S1 (light)\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\"]}]");
 	});
 
 	test("a squad whose agent stopped keeps its ladder when the list is declared again without it", async () => {
@@ -9132,7 +9155,7 @@ describe("agent names (#133)", () => {
 			await s.call({ action: "begin", key: "K-1" });
 			await s.call({ action: "repo", repo: s.dir });
 			expect(await s.call({ action: "name", agent: "scout" })).toBe("ERROR names are off: /strategium-config names on or STRATEGIUM_NAMES=1");
-			expect(await s.call({ action: "slices", slices: SQUADS })).toStartWith("SQUADS S1 (parallel, light), S2 (parallel), S3");
+			expect(await s.call({ action: "slices", slices: SQUADS })).toBe("SQUADS S1 (parallel, light), S2 (parallel), S3\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\",\"[battle-brother] S2\",\"[battle-brother] S3\"]}]");
 			expect(saved(s).names).toBeUndefined();
 		});
 
@@ -12378,7 +12401,7 @@ describe("the clock follows the agents (#181)", () => {
 		claim(s.dir, "K-2", "sess-0001");
 		expect(await s.call({ action: "slices", slices: [sq("S1", "K-2")] })).toBe("ERROR squad S1 key K-2 is not held by this run: call strategium hold with key K-2 first");
 		await s.call({ action: "hold", key: "K-2" });
-		expect(await s.call({ action: "slices", slices: [sq("S1", "K-2")] })).toStartWith("SQUADS S1 (key K-2, parallel)");
+		expect(await s.call({ action: "slices", slices: [sq("S1", "K-2")] })).toBe("SQUADS S1 (key K-2, parallel)\nTODO [{\"op\":\"append\",\"phase\":\"Skirmish\",\"items\":[\"[battle-brother] S1\"]}]");
 	});
 
 	test("a held key runs while its squad's agent runs and stops when the agent ends; the focus key is untouched", async () => {

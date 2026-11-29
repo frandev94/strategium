@@ -26,4 +26,4 @@ These rules apply while a Strategium run is open.
 - The run's first action is `todo init` of the skeleton in the skill, then `todo start` Objective.
 - In omp plan mode that first `init` is the same skeleton built with `todo.ts --to Scriptorium`, so the todo holds only Muster, Auspex and Scriptorium and the footer never shows a station that cannot run there.
 - Build every todo with `todo.ts`, never by hand.
-- `strategium` `slices` ends with a `TODO <json>` line when the declared squads changed: apply its calls (an array) with the `todo` tool in the same turn, as written. Mark each squad's `[battle-brother] <id>` item done when its builder lands.
+- `strategium` `slices` ends with a `TODO <json>` line when the declared squads changed: apply its calls (an array) with the `todo` tool in the same turn, as written; the items go at the end of Skirmish. Mark each squad's `[battle-brother] <id>` item done when its builder lands. In omp plan mode do not apply it before the proposal: record it in the muster file, and after approval and the rebuild call `slices` again with the same list and apply the `TODO` line it then answers.
