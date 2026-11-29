@@ -1080,7 +1080,7 @@ describe("the station in the footer", () => {
 
 	// The hint is right-aligned with no-break spaces: omp collapses runs of plain spaces in a status line.
 	describe("the cockpit hint on the footer line", () => {
-		const HINT = "ALT + C to enter cockpit";
+		const HINT = "ALT + X to enter cockpit";
 		const cols = (n: number | undefined) => Object.defineProperty(process.stdout, "columns", { value: n, configurable: true, writable: true });
 		afterEach(() => void delete (process.stdout as { columns?: number }).columns);
 		const begun = async () => {
@@ -3880,7 +3880,7 @@ describe("the cockpit key", () => {
 		for (const h of s.handlers.session_start) await h({}, s.ctx);
 	};
 
-	test("STRATEGIUM_COCKPIT_KEY registers that key instead of alt+c", () => {
+	test("STRATEGIUM_COCKPIT_KEY registers that key instead of alt+x", () => {
 		process.env.STRATEGIUM_COCKPIT_KEY = "ctrl+shift+k";
 		expect(Object.keys(setup().shortcuts)).toEqual(["ctrl+shift+k"]);
 	});
@@ -3888,12 +3888,12 @@ describe("the cockpit key", () => {
 	test("/strategium-config cockpit-key saves the key for the next omp start", async () => {
 		const s = setup();
 		await s.sub("config", "cockpit-key F8");
-		expect(s.notes.at(-1)).toContain("cockpit-key: alt+c (default); next omp start: f8 (/strategium-config)");
+		expect(s.notes.at(-1)).toContain("cockpit-key: alt+x (default); next omp start: f8 (/strategium-config)");
 		expect(readFileSync(join(s.dir, "cockpit-key"), "utf8")).toBe("f8");
 		expect(Object.keys(setup("sess-0002", s.dir).shortcuts)).toEqual(["f8"]);
 		await s.sub("config", "cockpit-key default");
 		expect(existsSync(join(s.dir, "cockpit-key"))).toBe(false);
-		expect(s.notes.at(-1)).toContain("cockpit-key: alt+c (default)\n");
+		expect(s.notes.at(-1)).toContain("cockpit-key: alt+x (default)\n");
 		expect(s.notes.at(-1)).not.toContain("next omp start");
 	});
 
@@ -3909,7 +3909,7 @@ describe("the cockpit key", () => {
 		const s = setup();
 		s.conflicts["ctrl+c"] = { kind: "reserved" };
 		await s.sub("config", "cockpit-key hello");
-		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+c, ctrl+shift+k or f8, or default");
+		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+x, ctrl+shift+k or f8, or default");
 		await s.sub("config", "cockpit-key ctrl+c");
 		expect(s.notes.at(-1)).toContain("ctrl+c is reserved by omp and never opens the cockpit; pick another key");
 		expect(existsSync(join(s.dir, "cockpit-key"))).toBe(false);
@@ -3924,33 +3924,34 @@ describe("the cockpit key", () => {
 	});
 
 	test("session_start warns when the cockpit key is taken", async () => {
+		process.env.STRATEGIUM_COCKPIT_KEY = "alt+c";
 		const s = setup();
 		s.conflicts["alt+c"] = { kind: "keybinding", keybindings: ["app.foo"] };
 		await start(s);
 		expect(s.notes.some(n => n.includes("alt+c is also omp's app.foo"))).toBe(true);
 	});
 
-	test("an invalid STRATEGIUM_COCKPIT_KEY falls back to alt+c and is reported", async () => {
+	test("an invalid STRATEGIUM_COCKPIT_KEY falls back to alt+x and is reported", async () => {
 		process.env.STRATEGIUM_COCKPIT_KEY = "Hello";
 		const s = setup();
-		expect(Object.keys(s.shortcuts)).toEqual(["alt+c"]);
+		expect(Object.keys(s.shortcuts)).toEqual(["alt+x"]);
 		await start(s);
-		expect(s.notes).toContain('STRATEGIUM_COCKPIT_KEY "Hello" is not a key such as alt+c, ctrl+shift+k or f8, so Strategium ignores it. Set a valid key or unset it.');
+		expect(s.notes).toContain('STRATEGIUM_COCKPIT_KEY "Hello" is not a key such as alt+x, ctrl+shift+k or f8, so Strategium ignores it. Set a valid key or unset it.');
 	});
 
 	test.each(["e", "space", "tab", "up", "1", "/", "shift+a", "shift+tab", "ctrl+ctrl+a", "alt+alt+c"])("config refuses the unusable cockpit key %s and writes no file", async k => {
 		const s = setup();
 		await s.sub("config", `cockpit-key ${k}`);
-		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+c, ctrl+shift+k or f8, or default");
+		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+x, ctrl+shift+k or f8, or default");
 		expect(existsSync(join(s.dir, "cockpit-key"))).toBe(false);
 	});
 
-	test.each(["e", "shift+a", "ctrl+ctrl+a"])("STRATEGIUM_COCKPIT_KEY=%s falls back to alt+c and is reported as ignored", async k => {
+	test.each(["e", "shift+a", "ctrl+ctrl+a"])("STRATEGIUM_COCKPIT_KEY=%s falls back to alt+x and is reported as ignored", async k => {
 		process.env.STRATEGIUM_COCKPIT_KEY = k;
 		const s = setup();
-		expect(Object.keys(s.shortcuts)).toEqual(["alt+c"]);
+		expect(Object.keys(s.shortcuts)).toEqual(["alt+x"]);
 		await start(s);
-		expect(s.notes.some(n => n.includes(`"${k}" is not a key such as alt+c, ctrl+shift+k or f8, so Strategium ignores it`))).toBe(true);
+		expect(s.notes.some(n => n.includes(`"${k}" is not a key such as alt+x, ctrl+shift+k or f8, so Strategium ignores it`))).toBe(true);
 	});
 
 	test("a saved file holding a bare key falls back to the next source", () => {
@@ -3995,6 +3996,7 @@ describe("the cockpit key", () => {
 	});
 
 	test("session_start warns that a reserved cockpit key never opens the cockpit", async () => {
+		process.env.STRATEGIUM_COCKPIT_KEY = "alt+c";
 		const s = setup();
 		s.conflicts["alt+c"] = { kind: "reserved" };
 		await start(s);
@@ -5366,10 +5368,10 @@ describe("cockpit", () => {
 			ui.opened[0].component.handleInput!("q");
 		});
 
-		test("alt+c is registered and opens it", async () => {
+		test("alt+x is registered and opens it", async () => {
 			const { s, ui } = await running();
-			expect(s.shortcuts["alt+c"].description).toBe("Open the Strategium cockpit");
-			await s.shortcuts["alt+c"].handler(s.ctx);
+			expect(s.shortcuts["alt+x"].description).toBe("Open the Strategium cockpit");
+			await s.shortcuts["alt+x"].handler(s.ctx);
 			expect(ui.opened.length).toBe(1);
 			ui.opened[0].component.handleInput!("q");
 		});
