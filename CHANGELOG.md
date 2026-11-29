@@ -1,3 +1,16 @@
+## [0.2.79] - 2026-11-29
+
+### 🚀 Features
+
+- *(timer)* Slices returns the todo calls for its squads
+
+### 🐛 Bug Fixes
+
+- *(timer)* Squad todo items after plan approval and takeover
+
+### 🧪 Testing
+
+- *(timer)* Rm names the item as it was appended
 ## [0.2.78] - 2026-11-29
 
 ### 🐛 Bug Fixes
