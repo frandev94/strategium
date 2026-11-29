@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { whereFrom } from "../../extensions/strategium/index";
-import { buildTodo, glyphsFromEnv } from "./todo";
+import { buildTodo, glyphsFromEnv, todoItem } from "./todo";
 
 const stations = `
 Muster
@@ -25,6 +25,11 @@ describe("the todo of a run", () => {
 				],
 			},
 		]));
+
+	test("todoItem formats one item like the skeleton, plain or glyph", () => {
+		expect(todoItem("battle-brother", "S1", false)).toBe("[battle-brother] S1");
+		expect(todoItem("battle-brother", "S1", true)).toBe("\u{f18be} battle-brother · S1");
+	});
 
 	test("glyph tags put the agent's glyph before its name", () => {
 		const [call] = buildTodo(stations, { glyphs: true });
