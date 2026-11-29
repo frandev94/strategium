@@ -3575,7 +3575,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				const v = k[1].toLowerCase();
 				if (v === "default") rmSync(keyFile(), { force: true });
 				else {
-					if (!usableKey(v)) throw new Error("cockpit-key takes a key such as alt+c, ctrl+shift+k or f8, or default");
+					if (!usableKey(v)) throw new Error("cockpit-key takes a key such as alt+x, ctrl+shift+k or f8, or default");
 					const c = pi.getShortcutConflict(v as KeyId);
 					if (c?.kind === "reserved") throw new Error(`${v} is reserved by omp and never opens the cockpit; pick another key`);
 					mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
@@ -3818,7 +3818,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		const c = pi.getShortcutConflict(cockpitKey.key as KeyId);
 		if (c) notify(ctx, keyConflict(cockpitKey.key, c), "warning");
 		const rawKey = process.env.STRATEGIUM_COCKPIT_KEY?.trim();
-		if (rawKey && !usableKey(rawKey.toLowerCase())) notify(ctx, `STRATEGIUM_COCKPIT_KEY "${rawKey}" is not a key such as alt+c, ctrl+shift+k or f8, so Strategium ignores it. Set a valid key or unset it.`, "warning");
+		if (rawKey && !usableKey(rawKey.toLowerCase())) notify(ctx, `STRATEGIUM_COCKPIT_KEY "${rawKey}" is not a key such as alt+x, ctrl+shift+k or f8, so Strategium ignores it. Set a valid key or unset it.`, "warning");
 		const rawTheme = process.env.STRATEGIUM_COCKPIT_THEME?.trim();
 		if (rawTheme && !isTheme(rawTheme.toLowerCase())) notify(ctx, `STRATEGIUM_COCKPIT_THEME "${rawTheme}" is not a theme (${Object.keys(THEMES).join(", ")}), so Strategium ignores it. Set a valid theme or unset it.`, "warning");
 	});

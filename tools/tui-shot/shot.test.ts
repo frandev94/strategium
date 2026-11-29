@@ -167,7 +167,7 @@ test("table rows pad to 24/6/5/6 and --all ignores OPEN rows", () => {
 	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result | first failing check");
 	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   | ");
 	expect(allExit(rows)).toBe(0);
-	expect(allExit([...rows, ["capslock-altc", "R1", "KNOWN", "FAIL", "no cockpit"]])).toBe(1);
+	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit"]])).toBe(1);
 });
 
 test("rec() writes a win32-input-mode record", () => {

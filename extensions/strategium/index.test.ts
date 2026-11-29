@@ -3909,7 +3909,7 @@ describe("the cockpit key", () => {
 		const s = setup();
 		s.conflicts["ctrl+c"] = { kind: "reserved" };
 		await s.sub("config", "cockpit-key hello");
-		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+c, ctrl+shift+k or f8, or default");
+		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+x, ctrl+shift+k or f8, or default");
 		await s.sub("config", "cockpit-key ctrl+c");
 		expect(s.notes.at(-1)).toContain("ctrl+c is reserved by omp and never opens the cockpit; pick another key");
 		expect(existsSync(join(s.dir, "cockpit-key"))).toBe(false);
@@ -3936,13 +3936,13 @@ describe("the cockpit key", () => {
 		const s = setup();
 		expect(Object.keys(s.shortcuts)).toEqual(["alt+x"]);
 		await start(s);
-		expect(s.notes).toContain('STRATEGIUM_COCKPIT_KEY "Hello" is not a key such as alt+c, ctrl+shift+k or f8, so Strategium ignores it. Set a valid key or unset it.');
+		expect(s.notes).toContain('STRATEGIUM_COCKPIT_KEY "Hello" is not a key such as alt+x, ctrl+shift+k or f8, so Strategium ignores it. Set a valid key or unset it.');
 	});
 
 	test.each(["e", "space", "tab", "up", "1", "/", "shift+a", "shift+tab", "ctrl+ctrl+a", "alt+alt+c"])("config refuses the unusable cockpit key %s and writes no file", async k => {
 		const s = setup();
 		await s.sub("config", `cockpit-key ${k}`);
-		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+c, ctrl+shift+k or f8, or default");
+		expect(s.notes.at(-1)).toContain("cockpit-key takes a key such as alt+x, ctrl+shift+k or f8, or default");
 		expect(existsSync(join(s.dir, "cockpit-key"))).toBe(false);
 	});
 
@@ -3951,7 +3951,7 @@ describe("the cockpit key", () => {
 		const s = setup();
 		expect(Object.keys(s.shortcuts)).toEqual(["alt+x"]);
 		await start(s);
-		expect(s.notes.some(n => n.includes(`"${k}" is not a key such as alt+c, ctrl+shift+k or f8, so Strategium ignores it`))).toBe(true);
+		expect(s.notes.some(n => n.includes(`"${k}" is not a key such as alt+x, ctrl+shift+k or f8, so Strategium ignores it`))).toBe(true);
 	});
 
 	test("a saved file holding a bare key falls back to the next source", () => {

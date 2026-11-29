@@ -4,7 +4,7 @@ const USAGE = `Run the real omp + this plugin in a Windows ConPTY, seed a run, a
                              [--out=DIR] [--omp=EXE] [--edge=EXE] [--no-png]
   bun tools/tui-shot/shot.ts --replay=NAME | --all  [--plugin=DIR] [--suffix=-x] [--out=DIR] [--omp=EXE] [--edge=EXE] [--no-png] [--all-png] [--keep-work]
 
-Default mode writes screen<sfx>.* (the footer the seeded run draws, before Alt+C) and overlay<sfx>.* (after Alt+C).
+Default mode writes screen<sfx>.* (the footer the seeded run draws, before Alt+X) and overlay<sfx>.* (after Alt+X).
 --ponytail[=DIR]: also load the ponytail omp plugin (second -e), default dir found under ~/.omp/plugins; suffix defaults to -ponytail.
 --relic: start omp with STRATEGIUM_RELIC=1 and add -relic to the suffix (screen-relic.*, overlay-relic.*, replay work dirs) unless --suffix is given. Without it STRATEGIUM_RELIC=0, whatever the caller's environment holds, so a shot or replay never depends on it.
 --servo-skull[=TEXT]: start omp with STRATEGIUM_SERVO_SKULL=1 and the test hook STRATEGIUM_SERVO_SKULL_FAKE=TEXT (default: a fixed two-clause sentence), so the cockpit draws a servo-skull summary with no model call; adds -servo-skull to the suffix unless --suffix is given. Without it both are pinned off (STRATEGIUM_SERVO_SKULL=0, FAKE empty), whatever the caller's environment holds. Applies to shots and to --replay/--all; the servo-skull-box replay runs with the servo-skull on and its own fixed text either way.
@@ -276,8 +276,8 @@ export function rec(vk: number, sc: number, uc: number, kd: number, cs: number) 
 	return `\x1b[${vk};${sc};${uc};${kd};${cs};1_`;
 }
 export const KEYS: Record<string, string[]> = {
-	altc: [rec(18, 56, 0, 1, 2), rec(67, 46, 99, 1, 2), rec(67, 46, 99, 0, 2), rec(18, 56, 0, 0, 0)],
-	"caps-altc": [rec(18, 56, 0, 1, 130), rec(67, 46, 67, 1, 130), rec(67, 46, 67, 0, 130), rec(18, 56, 0, 0, 128)],
+	altx: [rec(18, 56, 0, 1, 2), rec(88, 45, 120, 1, 2), rec(88, 45, 120, 0, 2), rec(18, 56, 0, 0, 0)],
+	"caps-altx": [rec(18, 56, 0, 1, 130), rec(88, 45, 88, 1, 130), rec(88, 45, 88, 0, 130), rec(18, 56, 0, 0, 128)],
 	esc: [rec(27, 1, 27, 1, 0), rec(27, 1, 27, 0, 0)],
 	q: [rec(81, 16, 113, 1, 0), rec(81, 16, 113, 0, 0)],
 	"plain-q": ["q"],
@@ -468,7 +468,7 @@ export class Run {
 		await this.waitQuiet(2, 60);
 	}
 	async open() {
-		await this.key("altc");
+		await this.key("altx");
 		await this.waitQuiet(1.0, 3.0);
 	}
 	altOpen() {
@@ -568,9 +568,9 @@ async function capture(pony: string | null) {
 	try {
 		await R.settle();
 		page("screen" + SFX, R.out, []); // the footer the seeded run draws on its first tick
-		await R.key("altc"); // Alt+C as Windows Terminal sends it in win32-input-mode: Alt down, C down/up, Alt up
+		await R.key("altx"); // Alt+X as Windows Terminal sends it in win32-input-mode: Alt down, X down/up, Alt up
 		await Bun.sleep(1500);
-		page("overlay" + SFX, R.out, []); // the screen + the Alt+C delta, replayed in one stream
+		page("overlay" + SFX, R.out, []); // the screen + the Alt+X delta, replayed in one stream
 		names = ["screen" + SFX, "overlay" + SFX];
 	} finally {
 		R.stop();
@@ -687,7 +687,7 @@ function checksFullscreenHeight(C: Ctx) {
 	C.ck(`open: row ${o.rows - 1} is the bottom frame`, o.row(o.rows - 1).startsWith("╚═ esc/q close"), cut(o.row(o.rows - 1), 0, 50), "╚═ esc/q close", o);
 	const bad = range(1, o.rows - 1).filter(y => !(oneOf(o.at(y, 0), "║╟") && oneOf(o.at(y, o.cols - 1), "║╢")));
 	C.ck(`open: rows 1-${o.rows - 2} framed at col 0 and col ${o.cols - 1}`, bad.length === 0, `rows ${repr(bad)}`, null, o);
-	const leak = range(0, o.rows).filter(y => o.row(y).includes("strategium: demo-shot") || o.row(y).includes("ALT + C"));
+	const leak = range(0, o.rows).filter(y => o.row(y).includes("strategium: demo-shot") || o.row(y).includes("ALT + X"));
 	C.ck("open: no footer or editor under the cockpit", leak.length === 0, `rows ${repr(leak)}`, null, o);
 }
 
@@ -912,7 +912,7 @@ function checksRunEnd(C: Ctx) {
 	C.ck("after: footer has no demo-shot run line", !s.has("strategium: demo-shot"), null, null, s);
 }
 
-const HINT = "ALT + C to enter cockpit";
+const HINT = "ALT + X to enter cockpit";
 async function stepsFooterHint(R: Run) {
 	await R.snap("w140"); await R.resize(100, 45); await R.waitQuiet(1.0, 3.0);
 	// The footer reads the width once per draw (index.ts, "no resize hook in omp"): it redraws on the next 60 s tick or status refresh. /strategium-status refreshes it.
@@ -972,13 +972,12 @@ function checksQClose(C: Ctx) {
 }
 
 async function stepsCapslock(R: Run) {
-	await R.key("caps-altc"); await R.sleep(1.5); await R.snap("after");
+	await R.key("caps-altx"); await R.sleep(1.5); await R.snap("after");
 	await R.typeText("/strategium-cockpit"); await R.key("enter"); await R.waitQuiet(1.0, 3.0); await R.snap("alternative", true);
 }
 function checksCapslock(C: Ctx) {
 	const s = snapOf(C, "after");
 	C.ck("no cockpit", s.type === "normal" && !s.framed(), s.type, "normal, no frame", s);
-	C.ck("Nothing to copy on screen or in the stream", s.has("Nothing to copy") || C.R.out.includes("Nothing to copy"), null, null, s);
 	C.ck("after: the footer hint names the cockpit key", s.has(HINT), null, HINT, s);
 	const a = snapOf(C, "alternative");
 	C.ck("alternative: /strategium-cockpit opens the cockpit", a.type === "alternate" && a.framed(), a.type, "alternate, framed", a);
@@ -1490,7 +1489,7 @@ export const REPLAYS: Record<string, Replay> = {
 	"footer-hint": { r: "R14", kind: "FIXED", seed: "scriptorium", steps: stepsFooterHint, checks: checksFooterHint },
 	"esc-close": { r: "R19", kind: "FIXED", seed: "scriptorium", ext: true, steps: stepsEscClose, checks: checksEscClose },
 	"q-close": { r: "R19", kind: "FIXED", seed: "scriptorium", steps: stepsQClose, checks: checksQClose },
-	"capslock-altc": { r: "R1", kind: "KNOWN", seed: "scriptorium", steps: stepsCapslock, checks: checksCapslock },
+	"capslock-altx": { r: "R1", kind: "KNOWN", seed: "scriptorium", steps: stepsCapslock, checks: checksCapslock },
 	"select-behind-cockpit": { r: "R10", kind: "KNOWN", seed: "scriptorium", ext: true, steps: stepsSelect, checks: checksSelect },
 	"ponytail-notice": { r: "R16", kind: "OPEN", seed: "scriptorium", ponytail: true, settle: false, steps: stepsPonytail, checks: checksPonytail },
 	"agent-live": { r: "R20,#114", kind: "FIXED", seed: "live", steps: stepsAgentLive, checks: checksAgentLive },
