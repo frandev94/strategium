@@ -1,3 +1,16 @@
+## [0.2.75] - 2026-11-29
+
+### 🚀 Features
+
+- *(timer)* The Captain states a penance's tier from its findings
+
+### 🐛 Bug Fixes
+
+- *(timer)* Stated penance tiers with names on, redraft and the veteran
+
+### 📚 Documentation
+
+- The penance tier follows the findings
 ## [0.2.74] - 2026-11-29
 
 ### 🐛 Bug Fixes
