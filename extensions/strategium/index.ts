@@ -1701,9 +1701,24 @@ function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): str
 	let out = "", copied = 0, nl = -2;
 	// quote state ("'", '"', "$'" or "#" comment; "" outside), advanced once over the text up to each opener (never rescanned)
 	let quote = "", qpos = 0;
+	// open arithmetic / `${…}` / `[[…]]` spans: bash reads `<<` there as a shift or pattern, never a heredoc (unsure: stays open, no heredoc)
+	let open: string[] = [];
 	for (let i = s.indexOf("<<"); i >= 0; i = s.indexOf("<<", i + 1)) {
 		for (; qpos < i; qpos++) {
 			const c = s[qpos];
+			if (!quote) {
+				const top = open[open.length - 1];
+				if (c === "\\") { qpos++; continue; }
+				if (c === "$" && s[qpos + 1] === "(" && s[qpos + 2] === "(") { open.push("))"); qpos += 2; continue; }
+				if (c === "$" && s[qpos + 1] === "[") { open.push("]"); qpos++; continue; }
+				if (c === "$" && s[qpos + 1] === "{") { open.push("}"); qpos++; continue; }
+				if (c === "(" && (top !== undefined || s[qpos + 1] === "(") && (top !== undefined || qpos === 0 || /[\s;&|(]/.test(s[qpos - 1]))) {
+					if (top === undefined) { open.push("))"); qpos++; } else open.push(")");
+					continue;
+				}
+				if (c === "[" && s[qpos + 1] === "[" && top === undefined && (qpos === 0 || /[\s;&|(]/.test(s[qpos - 1]))) { open.push("]]"); qpos++; continue; }
+				if (top !== undefined && s.startsWith(top, qpos)) { open.pop(); qpos += top.length - 1; continue; }
+			}
 			if (mode === "line") {
 				if (c === "\n") quote = "";
 				else if (c === "\\" && quote !== "'") qpos++;
@@ -1717,7 +1732,10 @@ function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): str
 			else if (c === "#" && (qpos === 0 || /[\s;&|()]/.test(s[qpos - 1]))) quote = "#";
 			else if (c === "'" || c === '"') quote = c;
 		}
-		if ((quoted && quote) || s[i - 1] === "<") continue;
+		if ((quoted && quote) || s[i - 1] === "<" || open.length) continue;
+		let bs = 0;
+		while (s[i - 1 - bs] === "\\") bs++;
+		if (bs % 2) continue; // `\<<`: an escaped `<`, a plain redirect
 		let p = i + 2;
 		if (s[p] === "-") p++;
 		while (/\s/.test(s[p] ?? "x")) p++;
@@ -1747,6 +1765,7 @@ function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): str
 		i = end - 1;
 		qpos = end;
 		quote = "";
+		open = [];
 	}
 	return out + s.slice(copied);
 }

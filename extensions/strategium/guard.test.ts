@@ -169,6 +169,15 @@ describe("heredoc gaps (#191)", () => {
 	test("still refuses write in an ANSI-C quote case", () => expect(bashBlock("echo $'\\'' <<Z\n\"\nZ\nrm f\n\"x\"")).toContain(WRITE_MSG));
 });
 
+// #216: bash runs the line after these (they open no heredoc), so its lines are commands, not a body
+const RUNS = ["echo 1\\<<Z", "echo $((1<<Z))", "echo $[1<<Z]", "((x=1<<Z))", "x=a; echo ${x//<<Z/}", "echo $(( (1+2)<<Z ))", "echo $((1<<$((2<<Z))))", "[[ a == <<Z ]]", "echo \\\\\\<<Z"];
+describe("heredoc openers bash does not open (#216)", () => {
+	test.each(RUNS)("refuses runner after %j", h => expect(bashBlock(`${h}\nbun test\nZ`)).toContain(RUNNER_MSG));
+	test.each(RUNS)("refuses write after %j", h => expect(bashBlock(`${h}\nrm f\nZ`)).toContain(WRITE_MSG));
+	test.each(["cat <<Z\nbun test\nZ", "cat <<-Z\n\tbun test\n\tZ", "cat <<'Z'\nbun test\nZ", "x=$(cat <<Z\nbun test\nZ\n)", "echo $((1+2)) <<Z\nbun test\nZ", "echo \\\\<<Z\nbun test\nZ", "cat <<<Z"])(
+		"still allows %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
+});
+
 describe("checkSlices", () => {
 	const s = (id: string, files: string[], parallel = true) => ({ id, parallel, files });
 	test("a folder overlaps its files, a name prefix does not", () => {
@@ -321,6 +330,7 @@ describe("bash forms that hide a command", () => {
 		["assign lines", "A=x\n".repeat(5000)], ["long digits", "1".repeat(50000)], ["git options", "git -c ".repeat(5000)],
 		["assign equals", "a=b=".repeat(12500)], ["assign repeats", "A=x".repeat(16666)], ["git many options", "git -c a=b ".repeat(4500)],
 		["heredoc openers", "<<x\n".repeat(12500)], ["closed-looking heredocs", "<<EOF\n".repeat(20000)],
+		["arithmetic openers", "$((".repeat(5000) + "<<Z\nbun test\nZ"], ["escaped openers", "\\<<".repeat(5000)], ["arithmetic shifts", "$((1<<Z)) ".repeat(5000)],
 		["quoted heredoc openers", '"<<Z" '.repeat(8333)], ["quoted openers per line", '"<<Z"\n'.repeat(8333)],
 		["keys then long openers", (() => { let s = ""; for (let l = 1; l <= 200; l++) s += "a".repeat(l - 1) + "b\n"; while (s.length < 50000) s += "<<" + "a".repeat(200) + "\n"; return s; })()],
 	])("scans hostile %s in under 100 ms", (_name, cmd) => {
