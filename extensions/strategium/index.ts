@@ -3636,7 +3636,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		const fromEnv = process.env.STRATEGIUM_COCKPIT_KEY?.trim().toLowerCase() ?? "";
 		if (usableKey(saved)) return { key: saved, from: "/strategium-config" };
 		if (usableKey(fromEnv)) return { key: fromEnv, from: "STRATEGIUM_COCKPIT_KEY" };
-		return { key: "alt+c", from: "default" };
+		return { key: "alt+x", from: "default" };
 	};
 	// Read once: omp binds shortcuts before session_start, so a new key applies on the next omp start.
 	const cockpitKey = keySetting();
