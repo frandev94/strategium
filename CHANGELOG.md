@@ -1,3 +1,12 @@
+## [0.2.80] - 2026-11-29
+
+### 🚀 Features
+
+- *(config)* Apothecary intensity setting
+
+### 🐛 Bug Fixes
+
+- *(skill)* One meaning for the apothecary levels
 ## [0.2.79] - 2026-11-29
 
 ### 🚀 Features
