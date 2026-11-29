@@ -40,10 +40,10 @@ jobs:
         if: matrix.omp != 'pin'
         shell: bash
         run: |
-          mkdir "$RUNNER_TEMP/omp19" && cd "$RUNNER_TEMP/omp19"
+          mkdir "$RUNNER_TEMP/omp-${{ matrix.omp }}" && cd "$RUNNER_TEMP/omp-${{ matrix.omp }}"
           bun init -y >/dev/null
           bun add @oh-my-pi/pi-coding-agent@${{ matrix.omp }}
-          echo "OMP=$RUNNER_TEMP\\omp19\\node_modules\\.bin\\omp.exe" >> "$GITHUB_ENV"
+          echo "OMP=$RUNNER_TEMP\\omp-${{ matrix.omp }}\\node_modules\\.bin\\omp.exe" >> "$GITHUB_ENV"
       - name: Replays
         id: replays
         shell: bash
@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/tui-shot.log" ]; then
-            { echo "### omp ${{ matrix.omp }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### omp ${{ matrix.omp }}${{ matrix.omp != 'pin' && ' (KNOWN rows may pass here: omp 19 fixed the limit upstream)' || '' }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: PNGs of the failing scenarios
         if: failure() && steps.replays.outcome == 'failure'
