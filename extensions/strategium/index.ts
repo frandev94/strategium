@@ -3257,8 +3257,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						lines.push(`SQUADS ${live.map(s => s.id + (s.parallel || s.tier || foreign(run, s) ? ` (${[foreign(run, s) && `key ${s.key}`, s.parallel && "parallel", s.tier].filter(Boolean).join(", ")})` : "")).join(", ") || "none"}`);
 						let next: Run = { ...run, slices: live, launched: undefined };
 						// The todo follows the squads: what changed since the last announcement. A stopped squad keeps its (done) item.
-						// `announced` holds the literal items appended, so rm names exactly them (an older run stored plain ids).
-						const told: Record<string, string> = Array.isArray(run.announced) ? Object.fromEntries(run.announced.map(id => [id, todoItem("battle-brother", id, glyphsFromEnv())])) : (run.announced ?? {});
+						// `announced` holds the literal items appended, so rm names exactly them.
+						const told = run.announced ?? {};
 						const added = live.map(s => s.id).filter(id => !(id in told));
 						const gone = Object.keys(told).filter(id => !slices.some(s => s.id === id) && !stopped.some(d => d.id === id));
 						let todo = "";

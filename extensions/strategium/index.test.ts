@@ -1473,6 +1473,18 @@ describe("the Captain's limits", () => {
 			expect(todoOf(await s.call({ action: "slices", slices: [sq("S2"), sq("S3")] }))).toEqual([{ op: "rm", task: ["[battle-brother] S4"] }]);
 		});
 
+		test("rm names the items as appended, even when STRATEGIUM_GLYPHS changed since", async () => {
+			const s = await begun();
+			process.env.STRATEGIUM_GLYPHS = "1"; // setup clears it
+			try {
+				await s.call({ action: "slices", slices: [sq("S1"), sq("S2")] });
+				delete process.env.STRATEGIUM_GLYPHS;
+				expect(todoOf(await s.call({ action: "slices", slices: [sq("S2")] }))).toEqual([{ op: "rm", task: ["\u{f18be} battle-brother · S1"] }]);
+			} finally {
+				delete process.env.STRATEGIUM_GLYPHS;
+			}
+		});
+
 		test("the announced squads survive a restart", async () => {
 			const s = await begun();
 			await s.call({ action: "slices", slices: [sq("S1")] });
