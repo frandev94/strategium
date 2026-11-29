@@ -89,6 +89,7 @@ type Run = {
 	archmagosSpawned?: number;
 	redraft?: true;
 	builds?: Record<string, number>;
+	penance?: Record<string, { tier: Tier; reason: string }>; // squad id → the tier and reason the Captain stated for its next penance (name action); used once by the next spawn of that squad
 	names?: NameEntry[];
 	// `ended`: how each squad's latest builder ended (a new builder of the squad clears it); `merged`: the Captain's own gh pr merge / glab mr merge came back clean. Both only with names on: they feed the roster at `end`.
 	ended?: Record<string, "ok" | "failed">;
@@ -1122,15 +1123,18 @@ function squadOf(run: Run, spawnKey: string, named: Map<string, string>): Slice 
 
 /**
  * The tier a battle-brother of a squad runs on: the squad's planned tier on its first spawn, one up on each later one,
- * never above heavy. Counts the spawn in the run (`builds`). Undefined when the spawnKey matches no squad.
+ * never above heavy, unless the Captain stated one for this penance (`penance`, used once). Counts the spawn in the run (`builds`).
+ * Undefined when the spawnKey matches no squad.
  */
 function tierFor(run: Run, spawnKey: string, named: Map<string, string>): Tier | undefined {
 	const slice = squadOf(run, spawnKey, named);
 	if (!slice) return undefined;
 	// `builds` counts at the hook, before the dispatch is known to succeed, like archmagosSpawned.
 	const n = run.builds && Object.hasOwn(run.builds, slice.id) ? run.builds[slice.id] : 0;
-	writeRun({ ...run, builds: { ...run.builds, [slice.id]: n + 1 } });
-	return LADDER[Math.min(LADDER.indexOf(slice.tier ?? "standard") + (n ? 1 : 0), LADDER.length - 1)];
+	const stated = n && run.penance && Object.hasOwn(run.penance, slice.id) ? run.penance[slice.id] : undefined;
+	const { [slice.id]: _used, ...rest } = run.penance ?? {};
+	writeRun({ ...run, builds: { ...run.builds, [slice.id]: n + 1 }, ...(stated ? { penance: rest } : {}) });
+	return stated?.tier ?? LADDER[Math.min(LADDER.indexOf(slice.tier ?? "standard") + (n ? 1 : 0), LADDER.length - 1)];
 }
 
 /** Run.names as read from disk: well-formed entries only, in order, each name once. */
@@ -2957,6 +2961,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		effort: z.string().optional(),
 		squad: z.string().optional(),
 		again: z.boolean().optional(),
+		tier: z.string().optional(),
+		reason: z.string().optional(),
 		source: z.string().optional(),
 		text: z.string().optional(),
 		note: z.string().optional(),
@@ -3014,8 +3020,23 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						return text(addMin(run, params.minutes ?? 0));
 					}
 					case "name": {
+						let run = ownRun(sid);
+						if (params.tier !== undefined || params.reason !== undefined) {
+							if (!run) return text("ERROR no active run in this session");
+							const { squad: sq } = params;
+							if (params.agent !== "battle-brother") return text("ERROR a stated tier is only for a penance battle-brother: the veteran stays heavy and every other agent keeps its own model");
+							const tier = LADDER.find(t => t === params.tier);
+							const reason = oneLine(params.reason);
+							if (!tier) return text("ERROR tier must be light, standard or heavy");
+							if (!reason) return text("ERROR a stated tier needs reason: the finding kinds that call for it");
+							if (reason.length > 200) return text("ERROR reason too long (max 200 characters)");
+							if (!sq || ![...(run.slices ?? []), ...(run.stopped ?? [])].some(s => s.id === sq)) return text(`ERROR squad ${sq ?? ""} is not declared: call strategium action slices first`);
+							if (!(run.builds && Object.hasOwn(run.builds, sq) && run.builds[sq])) return text(`ERROR squad ${sq} has no builder yet: a first builder runs on the squad's tier`);
+							run = { ...run, penance: { ...run.penance, [sq]: { tier, reason } } };
+							writeRun(run);
+							if (!naming.on) return text(`TIER ${sq} ${tier}: ${reason}`);
+						}
 						if (!naming.on) return text("ERROR names are off: /strategium-config names on or STRATEGIUM_NAMES=1");
-						const run = ownRun(sid);
 						if (!run) return text("ERROR no active run in this session");
 						if (!params.agent) throw new Error("name needs agent");
 						const { squad, source } = params;
@@ -3278,7 +3299,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						const run = ownRun(sid);
 						if (!run) return text("ERROR no active run in this session");
 						if (run.redraft) return text(`ERROR the redraft of ${run.key} is spent (1 per run)`);
-						writeRun({ ...run, redraft: true, builds: undefined, ended: undefined, ...(run.names ? { names: run.names.map(n => (n.squad ? { ...n, old: true as const } : n)) } : {}) });
+						writeRun({ ...run, redraft: true, builds: undefined, penance: undefined, ended: undefined, ...(run.names ? { names: run.names.map(n => (n.squad ? { ...n, old: true as const } : n)) } : {}) });
 						record({ event: "redraft", key: run.key });
 						return text(
 							`REDRAFT ${run.key}: back to Auspex; no librarian or archmagos until a scout spawned now has finished${run.archmagosSpawned ? "; then one more archmagos may be spawned" : ""}`,
@@ -3885,7 +3906,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		// tierFor already wrote the marked run with its `builds`; any other spawn writes the mark alone.
 		if (marked !== run && !(agent === "battle-brother" && squad)) writeRun(marked);
 		const model = tier ? parseTiers(process.env.STRATEGIUM_TIERS).selectors[tier] : undefined;
-		record({ event: "spawn", key: run.key, role: agent, model: model ?? hostModel(), ...(tier ? { tier } : {}), ...(squad ? { squad } : {}) });
+		const stated = squad && marked.penance && Object.hasOwn(marked.penance, squad) ? marked.penance[squad]?.reason : undefined;
+		record({ event: "spawn", key: run.key, role: agent, model: model ?? hostModel(), ...(tier ? { tier } : {}), ...(squad ? { squad } : {}), ...(agent === "battle-brother" && stated ? { reason: stated } : {}) });
 		if (tier) return { model, note: `Strategium tier ${tier}` };
 	});
 
