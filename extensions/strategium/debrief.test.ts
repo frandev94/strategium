@@ -307,6 +307,24 @@ describe("debrief markdown", () => {
 		expect(r.markdown).toContain("| B | standard | 0 | 0 | 0 |");
 	});
 
+	test("Penances lists each stated tier with its reason, and nothing when none was stated", () => {
+		const r = debrief(
+			input(
+				[
+					start(0),
+					spawn(1, "battle-brother", { tier: "light", squad: "A" }),
+					spawn(2, "battle-brother", { tier: "light", squad: "A", reason: "NON-BLOCKING wording" }),
+					spawn(3, "battle-brother", { tier: "standard", squad: "A", reason: "red check | logic" }),
+				],
+				{ squads: [{ id: "A", tier: "light", state: "stopped" }] },
+			),
+		);
+		const p = section(r.markdown, "Penances");
+		expect(p).toContain("| A | light | NON-BLOCKING wording |");
+		expect(p).toContain("| A | standard | red check \\| logic |");
+		expect(debrief(input([start(0), spawn(1, "battle-brother", { tier: "light", squad: "A" })], { squads: [{ id: "A", state: "stopped" }] })).markdown).not.toContain("## Penances");
+	});
+
 	test("a squad of another ticket carries its key in the squad cell; the run's own key shows nothing", () => {
 		const r = debrief(input([start(0)], { squads: [{ id: "A", key: "K-2", state: "stopped" }, { id: "B", key: "K", state: "not built" }] }));
 		expect(r.markdown).toContain("| A (key K-2) | — | 0 | 0 | 0 | — | stopped |");

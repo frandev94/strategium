@@ -153,6 +153,7 @@ export type Ev = {
 	state?: "asked" | "granted"; // seal event
 	role?: string; // spawn event: agent name
 	tier?: string;
+	reason?: string; // spawn event: why the Captain stated this penance's tier
 	model?: string;
 	squad?: string;
 };

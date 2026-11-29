@@ -240,6 +240,16 @@ export function debrief(input: DebriefInput): { markdown: string; summary: strin
 			? table(["Squad", "Tier", "Builder runs", "Penances", "Veteran runs", "Last result", "State"], squadRows)
 			: ["None."]),
 		"",
+		...(sp.some(e => e.reason)
+			? [
+					"## Penances",
+					"",
+					"The tier the Captain stated for each penance, and why.",
+					"",
+					...table(["Squad", "Tier", "Reason"], sp.filter(e => e.reason).map(e => [cell(e.squad), cell(e.tier), cell(e.reason)])),
+					"",
+				]
+			: []),
 		...(hs
 			? [
 					"## Honours",
