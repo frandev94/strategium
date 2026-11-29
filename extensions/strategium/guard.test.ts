@@ -439,6 +439,8 @@ describe("quote scan (#195)", () => {
 	test.each(["# it's\nbun test\n# don't", "ls # it's\nrm f\n# don't"])("refuses past the quotes of a comment %j", cmd => expect(bashBlock(cmd)).toBeTruthy());
 	test.each(["bun test; echo \"", "bun test; echo $'", "bun test; echo '"])("refuses before an unclosed quote at the very end %j", cmd =>
 		expect(bashBlock(cmd)).toContain(RUNNER_MSG));
+	// a mid-word # is no comment (the \' escapes, so the second quote of the pair closes nothing); only the line reading sees this one
+	test.each(["echo a\\'#b; rm f \\'", '"#rm f cat \\"<<-Z\nbun test\nZ'])("refuses %j", cmd => expect(bashBlock(cmd)).toBeTruthy());
 	test("a comment ends at its line", () => expect(bashBlock("# note\nbun test")).toContain(RUNNER_MSG));
 
 	test.each([

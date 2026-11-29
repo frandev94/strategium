@@ -1633,7 +1633,7 @@ const asCommands = (s: string) =>
  * One linear walk that finds what bash reads as quoted text or a comment: `'…'`, `"…"` (`\"` escapes, may span lines), `$'…'`
  * (`\'` escapes) and `#` to the end of the line at a word start. A backslash outside quotes escapes the next character.
  * Returns [start, end) spans, an unterminated quote running to the end. Heredoc bodies are not told apart (an apostrophe in one
- * opens a quote), so the blanking is also run the old way (`blankQuotesOld`) on every reading.
+ * opens a quote), so the line and blind readings are blanked the old way (`blankQuotesOld`) and only the scan by these spans.
  */
 function quoteSpans(s: string): [number, number, string][] {
 	const spans: [number, number, string][] = [];
