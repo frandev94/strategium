@@ -5359,6 +5359,15 @@ describe("cockpit", () => {
 			ui.opened[1].component.handleInput!("q");
 		});
 
+		test("omp 19.3 gives the view size() instead of terminal: it is as tall as size().rows", async () => {
+			const { s, ui } = await running();
+			delete (ui.tui as { terminal?: unknown }).terminal;
+			(ui.tui as Record<string, unknown>).size = () => ({ columns: 100, rows: 33 });
+			await s.sub("cockpit");
+			expect(ui.opened[0].component.render(100)).toHaveLength(33);
+			ui.opened[0].component.handleInput!("q");
+		});
+
 		test("it is as tall as the terminal and follows a resize", async () => {
 			const { s, ui } = await running();
 			await s.sub("cockpit");

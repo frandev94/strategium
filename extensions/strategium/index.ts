@@ -101,7 +101,9 @@ type Run = {
 	ratings?: Record<string, Rating>; // agent id → the Captain's rating (the rate action); read through cleanRatings
 	recorded?: string[]; // vault event ids already attempted (begin, seal:<id>, pr), so a replay or restart adds no second daily line; read through cleanRecorded
 };
-type Tui = { requestRender(): void; terminal: { rows: number } };
+// omp 18.x hands the view `terminal.rows`; omp 19 replaced it with `size()`.
+type Tui = { requestRender(): void; terminal?: { rows: number }; size?(): { rows: number } };
+const rowsOf = (tui: Tui) => tui.terminal?.rows ?? tui.size?.().rows ?? process.stdout.rows ?? 24;
 type Component = { render(width: number): string[]; handleInput?(data: string): void; invalidate?(): void; dispose?(): void };
 // What the extension reads from the host's session context: the real one has more.
 // `hasUI` and the optional ui calls are absent with --no-ui or in headless modes; RPC has them, but its custom() resolves at once without building the component.
@@ -2721,7 +2723,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					cockpit.overlay = tui;
 					cockpit.close = close;
 					return {
-						render: width => ((cockpitWidth = width), cockpit.debrief ? renderDebrief(cockpit.debrief.key, cockpit.debrief.lines, width, pal, tui.terminal.rows) : renderCockpit(cockpit.view!, width, frame, pal, tui.terminal.rows, relic.on)),
+						render: width => ((cockpitWidth = width), cockpit.debrief ? renderDebrief(cockpit.debrief.key, cockpit.debrief.lines, width, pal, rowsOf(tui)) : renderCockpit(cockpit.view!, width, frame, pal, rowsOf(tui), relic.on)),
 						handleInput: data => {
 							const act = keyAction(data, !!cockpit.nav.detail);
 							if (act === "close") return close();
