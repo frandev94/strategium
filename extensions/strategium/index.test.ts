@@ -99,6 +99,7 @@ const shared = (sid: string, dir: string, footer: string[], notes: string[] = []
 delete process.env.STRATEGIUM_THEATRE;
 delete process.env.STRATEGIUM_NAMES;
 delete process.env.STRATEGIUM_VAULT;
+delete process.env.STRATEGIUM_APOTHECARY;
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -118,6 +119,7 @@ afterEach(() => {
 	delete process.env.STRATEGIUM_IDLE_MIN;
 	delete process.env.STRATEGIUM_ARCHMAGOS;
 	delete process.env.STRATEGIUM_COMMIT;
+	delete process.env.STRATEGIUM_APOTHECARY;
 	delete process.env.STRATEGIUM_TIERS;
 	delete process.env.STRATEGIUM_SOUND;
 	delete process.env.STRATEGIUM_VOLUME;
@@ -3250,6 +3252,10 @@ describe("the apothecary setting", () => {
 		expect(n.at(-1)).toContain("apothecary: off (STRATEGIUM_APOTHECARY)");
 		await s.sub("config", "apothecary untrusted");
 		expect(s.notes.at(-1)).toContain("apothecary: untrusted (this session)");
+		await s.sub("config", "apothecary off");
+		expect(s.notes.at(-1)).toContain("apothecary: off (this session)");
+		await s.sub("config", "apothecary risk");
+		expect(s.notes.at(-1)).toContain("apothecary: risk (this session)");
 		await s.sub("config", "apothecary maybe");
 		expect(s.notes.at(-1)).toContain("or apothecary all|risk|untrusted|off");
 		delete process.env.STRATEGIUM_APOTHECARY;
