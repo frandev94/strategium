@@ -1630,14 +1630,42 @@ const asCommands = (s: string) =>
 	s.replace(/\$\{IFS\}|\$IFS\b/g, " ").replace(CASE_ARM, m => `${m.slice(0, -1)};`).replace(/\{(?=\s)/g, ";").replace(REDIRECTION, "");
 
 /**
+ * One linear walk that finds what bash reads as quoted text or a comment: `'…'`, `"…"` (`\"` escapes, may span lines), `$'…'`
+ * (`\'` escapes) and `#` to the end of the line at a word start. A backslash outside quotes escapes the next character.
+ * Returns [start, end) spans, an unterminated quote running to the end. Heredoc bodies are not told apart (an apostrophe in one
+ * opens a quote), so the line and blind readings are blanked the old way (`blankQuotesOld`) and only the scan by these spans.
+ */
+function quoteSpans(s: string): [number, number, string][] {
+	const spans: [number, number, string][] = [];
+	for (let i = 0; i < s.length; i++) {
+		const c = s[i];
+		if (c === "\\") { i++; continue; }
+		let q = c, st = i;
+		if (c === "$" && s[i + 1] === "'") { q = "'"; i++; }
+		else if (c === "#" && (i === 0 || /[\s;&|()]/.test(s[i - 1]))) {
+			const e = s.indexOf("\n", i);
+			spans.push([i, e < 0 ? s.length : e, "#"]);
+			i = e < 0 ? s.length : e - 1;
+			continue;
+		} else if (c !== "'" && c !== '"') continue;
+		const esc = q === '"' || st !== i;
+		for (i++; i < s.length && s[i] !== q; i++) if (esc && s[i] === "\\") i++;
+		spans.push([st, Math.min(i + 1, s.length), q]);
+	}
+	return spans;
+}
+
+/**
  * Linear heredoc stripper: the opener line stays (its redirect writes the file), the body goes, the terminator is the first
- * line after the opener that equals the word after optional leading blanks (as bash: an empty body is fine). An opener inside
- * quotes on its own line (`echo "<<Z"`) is no opener (unless `quoted` is false: main's quote-blind reading, terminator from
- * two lines below). Like the regex it replaced, an unquoted word shrinks to a shorter
+ * line after the opener that equals the word after optional leading blanks (as bash: an empty body is fine). `mode` is how an opener
+ * inside quotes (`echo "<<Z"`) is told: "line" tracks quotes per line (a quote never spans lines); "scan" tracks bash's quotes
+ * across lines (`"…"` and `$'…'` spanning lines, `\` escapes, `#` comments) and, as heredoc bodies are skipped, never reads
+ * a body; "blind" is main's quote-blind reading (every opener counts, terminator from two lines below). Like the regex it replaced, an unquoted word shrinks to a shorter
  * prefix when only that prefix ends a line (`<<EOFX` closes at `EO`, the rest `FX` stays on the opener line). Terminator
  * lookups use a word -> line numbers map and try only prefix lengths that some line has, so no opener rescans the text.
  */
-function stripHeredocs(s: string, quoted = true): string {
+function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): string {
+	const quoted = mode !== "blind";
 	let starts: number[] | undefined;
 	let byWord: Map<string, number[]> | undefined;
 	let lens: number[] = [];
@@ -1663,14 +1691,22 @@ function stripHeredocs(s: string, quoted = true): string {
 		return lo;
 	};
 	let out = "", copied = 0, nl = -2;
-	// quote state of the current line, advanced once over the text up to each opener (never rescanned)
+	// quote state ("'", '"', "$'" or "#" comment; "" outside), advanced once over the text up to each opener (never rescanned)
 	let quote = "", qpos = 0;
 	for (let i = s.indexOf("<<"); i >= 0; i = s.indexOf("<<", i + 1)) {
 		for (; qpos < i; qpos++) {
 			const c = s[qpos];
-			if (c === "\n") quote = "";
-			else if (c === "\\" && quote !== "'") qpos++;
-			else if (quote) { if (c === quote) quote = ""; }
+			if (mode === "line") {
+				if (c === "\n") quote = "";
+				else if (c === "\\" && quote !== "'") qpos++;
+				else if (quote) { if (c === quote) quote = ""; }
+				else if (c === "'" || c === '"') quote = c;
+			} else if (quote === "#") { if (c === "\n") quote = ""; }
+			else if (quote === "'") { if (c === "'") quote = ""; }
+			else if (quote) { if (c === "\\") qpos++; else if (c === (quote === '"' ? '"' : "'")) quote = ""; }
+			else if (c === "\\") qpos++;
+			else if (c === "$" && s[qpos + 1] === "'") { quote = "$'"; qpos++; }
+			else if (c === "#" && (qpos === 0 || /[\s;&|()]/.test(s[qpos - 1]))) quote = "#";
 			else if (c === "'" || c === '"') quote = c;
 		}
 		if ((quoted && quote) || s[i - 1] === "<") continue;
@@ -1713,15 +1749,40 @@ function stripHeredocs(s: string, quoted = true): string {
  */
 // ponytail: a pattern list, not a shell parser; it stops slips, not a determined workaround.
 export function bashBlock(command: string): string | undefined {
-	// The quote-blind reading main used is checked too: the quote blanking misreads $'\'', \" and "$(…"…")", so a body only
-	// that reading drops can pair a quote over a real command.
-	return blockStripped(stripHeredocs(command)) ?? blockStripped(stripHeredocs(command, false));
+	// Main's two heredoc readings (line-wise, quote-blind) blanked the old way, plus the bash-aware scan blanked by `quoteSpans`:
+	// any reading that refuses refuses the command, so nothing main refused is let through (a body only one reading drops can
+	// pair a quote over a real command: $'\'', \" and "$(…"…")" fool the simpler ones). The scan with the old blanking added
+	// nothing over 120000 seeded commands, so it is not run.
+	const seen = new Set<string>();
+	for (const mode of ["line", "blind", "scan"] as const) {
+		const stripped = stripHeredocs(command, mode);
+		for (const blank of mode === "scan" ? [blankQuotes] : [blankQuotesOld]) {
+			const cmd = blank(stripped);
+			if (seen.has(cmd)) continue;
+			seen.add(cmd);
+			const why = blockStripped(cmd);
+			if (why) return why;
+		}
+	}
+	return undefined;
 }
 
-function blockStripped(stripped: string): string | undefined {
-	// Heredoc bodies are data; quoted strings are blanked, except a quoted redirect target.
-	const cmd = stripped
-		.replace(/(>>?\s*)?('[^']*'|"[^"]*")/g, (m, redir) => (redir ? m : '""'));
+// Heredoc bodies are data; quoted strings are blanked, except a quoted redirect target.
+const blankQuotesOld = (s: string) => s.replace(/(>>?\s*)?('[^']*'|"[^"]*")/g, (m, redir) => (redir ? m : '""'));
+
+/** Like `blankQuotesOld` but by the scan: comments go, quoted text becomes `""`, a quoted redirect target stays. */
+function blankQuotes(s: string): string {
+	let out = "", at = 0;
+	for (const [st, en, q] of quoteSpans(s)) {
+		let j = st;
+		while (j > 0 && /\s/.test(s[j - 1])) j--;
+		out += s.slice(at, st) + (q === "#" ? "" : s[j - 1] === ">" ? s.slice(st, en) : '""');
+		at = en;
+	}
+	return out + s.slice(at);
+}
+
+function blockStripped(cmd: string): string | undefined {
 	// A backslash before a word character is an escape (r\m); a Windows path keeps its own, so both readings are checked.
 	// A runner is also looked for in the command as written: `$IFS` inside an assignment value is no space there.
 	const readings = [asCommands(cmd), asCommands(cmd.replace(/\\(?=\w)/g, ""))];

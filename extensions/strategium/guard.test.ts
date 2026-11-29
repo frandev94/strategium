@@ -1,3 +1,4 @@
+import refusedByMain from "./guard.main-refused.json";
 import { describe, expect, test } from "bun:test";
 import { bashBlock, checkSlices, editTargets, endedAgents, sliceWarnings, voxBlock } from "./index";
 
@@ -424,5 +425,50 @@ describe("Vox Silence guard (#184)", () => {
 		const t0 = performance.now();
 		voxBlock(cmd, true);
 		expect(performance.now() - t0).toBeLessThan(100);
+	});
+});
+
+describe("quote scan (#195)", () => {
+	// each `/` of the issue is a newline
+	const hidden = ['echo "a\n<<Z"\nX\nZ', "echo $'it\\'s <<Z'\nX\nZ", "# <<Z\nX\nZ", 'echo \\"\nX\n"'];
+	test.each(hidden)("refuses a runner behind %j", cmd => expect(bashBlock(cmd.replaceAll("X", "bun test"))).toContain(RUNNER_MSG));
+	test.each(hidden)("refuses a write behind %j", cmd => expect(bashBlock(cmd.replaceAll("X", "rm f"))).toContain(WRITE_MSG));
+	test.each(['echo "bun test"', "echo '<<Z'", "# bun test", "echo \"a\nbun test\"", "echo $'it\\'s bun test'", "ls # rm f", "echo a#b\nls"])(
+		"allows quoted or commented text %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
+	// a comment's quotes open nothing: the old blanking pairs the apostrophes over the command between them
+	test.each(["# it's\nbun test\n# don't", "ls # it's\nrm f\n# don't"])("refuses past the quotes of a comment %j", cmd => expect(bashBlock(cmd)).toBeTruthy());
+	test.each(["bun test; echo \"", "bun test; echo $'", "bun test; echo '"])("refuses before an unclosed quote at the very end %j", cmd =>
+		expect(bashBlock(cmd)).toContain(RUNNER_MSG));
+	// a mid-word # is no comment (the \' escapes, so the second quote of the pair closes nothing); only the line reading sees this one
+	test.each(["echo a\\'#b; rm f \\'", '"#rm f cat \\"<<-Z\nbun test\nZ'])("refuses %j", cmd => expect(bashBlock(cmd)).toBeTruthy());
+	test("a comment ends at its line", () => expect(bashBlock("# note\nbun test")).toContain(RUNNER_MSG));
+
+	test.each([
+		["ansi walls", "$'\\'".repeat(12000)], ["multi-line double quotes", '"a\n'.repeat(15000)], ["hash walls", "# ".repeat(20000)],
+		["hash lines", "#<<Z\n".repeat(10000)], ["unterminated single", "'" + "a ".repeat(20000)], ["unterminated double", '"' + "\\\"".repeat(15000)],
+		["unterminated ansi", "$'" + "\\'".repeat(15000)], ["quote walls", "\"'".repeat(20000)], ["escaped quotes", '\\"'.repeat(20000)],
+		["quoted openers in comments", "# <<Z\n".repeat(8000)],
+	])("scans hostile %s in under 100 ms", (_name, cmd) => {
+		const t0 = performance.now();
+		bashBlock(cmd);
+		expect(performance.now() - t0).toBeLessThan(100);
+	});
+});
+
+// Heredoc bodies are data: the scan must not read quotes or comments in them as quoting the text after.
+describe("quote scan and heredoc bodies (#195)", () => {
+	test.each([
+		"git commit -F - <<'EOF'\nit don't hurt\nEOF\ngh pr create --body-file - <<'EOF'\nbun test 3334 pass\nEOF",
+		"cat <<'EOF'\nFran's note\n> quote\nEOF\ncat <<'EOF'\nbun test\nEOF",
+		"cat <<EOF\nsay \"hi\nEOF\ncat <<EOF\nbun test\nEOF",
+		"echo a#b <<Z\nbun test\nZ", "echo $# <<Z\nbun test\nZ", "echo ${#x} <<Z\nbun test\nZ", "echo '", 'echo "', "echo $'",
+	])("allows %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
+});
+
+// The commands main (2fac1ac) refused out of a seeded mulberry32 corpus (seed 195, every 11th of 11385): all stay refused.
+describe("commands main refused stay refused (#195)", () => {
+	test("a fixture of " + (refusedByMain as string[]).length, () => {
+		const allowed = (refusedByMain as string[]).filter(cmd => bashBlock(cmd) === undefined);
+		expect(allowed).toEqual([]);
 	});
 });
