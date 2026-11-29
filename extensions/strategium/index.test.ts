@@ -5343,6 +5343,8 @@ describe("cockpit", () => {
 			expect(ui.opened.length).toBe(1);
 			expect(ui.opened[0].options).toEqual({
 				overlay: true,
+				fullscreen: true,
+				mouse: false,
 				overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: false },
 			});
 			const lines = ui.opened[0].component.render(100).join("\n");
