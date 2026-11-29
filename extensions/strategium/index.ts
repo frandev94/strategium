@@ -2174,6 +2174,14 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	const commitBySession = new Map<string, boolean>();
 	const commitOn = (sid: string) => commitBySession.get(sid) ?? /^(1|true|on|yes)$/i.test(process.env.STRATEGIUM_COMMIT?.trim() ?? "");
 	const commitState = (sid: string) => `${commitOn(sid) ? "on" : "off"} (${commitBySession.has(sid) ? "this session" : "STRATEGIUM_COMMIT"})`;
+	// /strategium-config apothecary all|risk|untrusted|off per session id; it wins over STRATEGIUM_APOTHECARY, which is risk when unset or invalid.
+	const APOTHECARY_LEVELS = ["all", "risk", "untrusted", "off"] as const;
+	const apothecaryBySession = new Map<string, (typeof APOTHECARY_LEVELS)[number]>();
+	const apothecaryLevel = (sid: string) => {
+		const env = process.env.STRATEGIUM_APOTHECARY?.trim().toLowerCase();
+		return apothecaryBySession.get(sid) ?? APOTHECARY_LEVELS.find((l) => l === env) ?? "risk";
+	};
+	const apothecaryState = (sid: string) => `${apothecaryLevel(sid)} (${apothecaryBySession.has(sid) ? "this session" : "STRATEGIUM_APOTHECARY"})`;
 	// /strategium-config vox-silence on|off per session id; it wins over STRATEGIUM_VOX_SILENCE (1, true, on, yes), which is off when unset. It is the default of begin's vox_silence.
 	const voxSilenceBySession = new Map<string, boolean>();
 	const voxSilenceOn = (sid: string) => voxSilenceBySession.get(sid) ?? /^(1|true|on|yes)$/i.test(process.env.STRATEGIUM_VOX_SILENCE?.trim() ?? "");
@@ -3120,7 +3128,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						);
 					}
 					case "status":
-						return text(`${fullStatus(sid, roots)}${squadKeyLines(ownRun(sid))}${heldLines(ownRun(sid))}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
+						return text(`${fullStatus(sid, roots)}${squadKeyLines(ownRun(sid))}${heldLines(ownRun(sid))}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nAPOTHECARY ${apothecaryState(sid)}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
 					case "report":
 						return text(report(params.date));
 					case "end":
@@ -3512,7 +3520,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 
 	subcommand("status", "Every Strategium run and its time", (_arg, ctx, sid) => notify(ctx, fullStatus(sid, roots)));
 
-	subcommand("config", "Show the Strategium settings; notify on|off sets this session's sounds and notifications; sound on|off and toast on|off pick the alarm's channels; volume <0-100> [preview] sets the alarm's volume (preview plays it); idle <min> sets the idle pause; archmagos on|off lets runs use the Archmagos Dominus; vox-silence on|off makes this session's new runs silent: no alarm until the one done at the end; commit on|off asks before each commit in this session's runs; cockpit-key <key> sets the cockpit key from the next omp start; cockpit-theme <name> sets the cockpit's colours; relic on|off|default sets the worn relic look; servo-skull on|off|default sets the cockpit's model commentator; names on|off|default sets whether the plugin hands out and checks agent names; vault <absolute folder>|off|default sets the vault whose daily note records run events", (arg, ctx, sid) => {
+	subcommand("config", "Show the Strategium settings; notify on|off sets this session's sounds and notifications; sound on|off and toast on|off pick the alarm's channels; volume <0-100> [preview] sets the alarm's volume (preview plays it); idle <min> sets the idle pause; archmagos on|off lets runs use the Archmagos Dominus; vox-silence on|off makes this session's new runs silent: no alarm until the one done at the end; commit on|off asks before each commit in this session's runs; apothecary all|risk|untrusted|off sets which squads get an apothecary in this session's runs; cockpit-key <key> sets the cockpit key from the next omp start; cockpit-theme <name> sets the cockpit's colours; relic on|off|default sets the worn relic look; servo-skull on|off|default sets the cockpit's model commentator; names on|off|default sets whether the plugin hands out and checks agent names; vault <absolute folder>|off|default sets the vault whose daily note records run events", (arg, ctx, sid) => {
 		let conflict: { key: string; c: NonNullable<ReturnType<ExtensionAPI["getShortcutConflict"]>> } | undefined;
 		let preview = false;
 		if (arg !== undefined) {
@@ -3524,13 +3532,14 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const a = arg.match(/^archmagos\s+(on|off)$/);
 			const vs = arg.match(/^vox-silence\s+(on|off)$/);
 			const c = arg.match(/^commit\s+(on|off)$/);
+			const ap = arg.match(/^apothecary\s+(all|risk|untrusted|off)$/);
 			const k = arg.match(/^cockpit-key\s+(\S+)$/);
 			const th = arg.match(/^cockpit-theme\s+(\S+)$/);
 			const re = arg.match(/^relic\s+(on|off|default)$/);
 			const ca = arg.match(/^servo-skull\s+(on|off|default)$/);
 			const na = arg.match(/^names\s+(on|off|default)$/);
 			const va = arg.match(/^vault\s+(.+)$/);
-			if (!m && !so && !to && !i && !(vo && (vo[1] || vo[2])) && !a && !vs && !c && !k && !th && !re && !ca && !na && !va) throw new Error("config takes notify on|off or idle <min>, or archmagos on|off, or vox-silence on|off, or commit on|off, or sound on|off, or toast on|off, or volume <0-100> [preview], or cockpit-key <key>, or cockpit-theme <name>, or relic on|off|default, or servo-skull on|off|default, or names on|off|default, or vault <absolute folder>|off|default; the other settings live in ~/.omp/agent/.env (/skill:strategium-setup)");
+			if (!m && !so && !to && !i && !(vo && (vo[1] || vo[2])) && !a && !vs && !c && !ap && !k && !th && !re && !ca && !na && !va) throw new Error("config takes notify on|off or idle <min>, or archmagos on|off, or vox-silence on|off, or commit on|off, or apothecary all|risk|untrusted|off, or sound on|off, or toast on|off, or volume <0-100> [preview], or cockpit-key <key>, or cockpit-theme <name>, or relic on|off|default, or servo-skull on|off|default, or names on|off|default, or vault <absolute folder>|off|default; the other settings live in ~/.omp/agent/.env (/skill:strategium-setup)");
 			if (m) notifyBySession.set(sid, m[1] === "on");
 			else if (so) soundBySession.set(sid, so[1] === "on");
 			else if (to) toastBySession.set(sid, to[1] === "on");
@@ -3544,6 +3553,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			} else if (a) archmagosBySession.set(sid, a[1] === "on");
 			else if (vs) voxSilenceBySession.set(sid, vs[1] === "on");
 			else if (c) commitBySession.set(sid, c[1] === "on");
+			else if (ap) apothecaryBySession.set(sid, ap[1] as (typeof APOTHECARY_LEVELS)[number]);
 			else if (th) {
 				const v = th[1].toLowerCase();
 				if (v === "default") rmSync(themeFile(), { force: true });
@@ -3614,6 +3624,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				`idle: ${idleState(sid)}`,
 				`archmagos: ${archmagosState(sid)}`,
 				`commit: ${commitState(sid)}`,
+				`apothecary: ${apothecaryState(sid)}`,
 				`vox-silence: ${voxSilenceState(sid)}`,
 				`cockpit-key: ${cockpitKey.key} (${cockpitKey.from})${next.key !== cockpitKey.key || next.from !== cockpitKey.from ? `; next omp start: ${next.key} (${next.from})` : ""}`,
 				`cockpit-theme: ${theme.name} (${theme.from})`,
@@ -3712,6 +3723,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						idleBySession,
 						archmagosBySession,
 						commitBySession,
+						apothecaryBySession,
 						voxSilenceBySession,
 					] as Map<string, unknown>[]) {
 						const v = m.get(prevSid);
