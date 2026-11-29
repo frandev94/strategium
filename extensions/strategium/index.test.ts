@@ -99,6 +99,7 @@ const shared = (sid: string, dir: string, footer: string[], notes: string[] = []
 delete process.env.STRATEGIUM_THEATRE;
 delete process.env.STRATEGIUM_NAMES;
 delete process.env.STRATEGIUM_VAULT;
+delete process.env.STRATEGIUM_APOTHECARY;
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -118,6 +119,7 @@ afterEach(() => {
 	delete process.env.STRATEGIUM_IDLE_MIN;
 	delete process.env.STRATEGIUM_ARCHMAGOS;
 	delete process.env.STRATEGIUM_COMMIT;
+	delete process.env.STRATEGIUM_APOTHECARY;
 	delete process.env.STRATEGIUM_TIERS;
 	delete process.env.STRATEGIUM_SOUND;
 	delete process.env.STRATEGIUM_VOLUME;
@@ -2460,12 +2462,12 @@ describe("the run follows an approved plan", () => {
 		const { sm, ctx } = shared("sess-A", s.dir, s.footer, notes);
 		await s.handlers.session_start[0]({}, ctx);
 		const config = (args = "") => s.commands["strategium-config"].handler(args, ctx);
-		for (const a of ["notify off", "sound off", "toast off", "volume 40", "idle 7", "archmagos on", "commit on"]) await config(a);
+		for (const a of ["notify off", "sound off", "toast off", "volume 40", "idle 7", "archmagos on", "commit on", "apothecary all"]) await config(a);
 		await s.handlers.plan_review_requested[0]({ sessionId: "sess-A" }, ctx);
 		await s.handlers.plan_review_resolved[0]({ sessionId: "sess-A", choice: "execute" }, ctx);
 		sm.sid = "sess-B";
 		await s.handlers.session_switch[0]({ reason: "new" }, ctx);
-		const mine = ["notify: off", "sound: off", "volume: 40", "toast: off", "idle: 7 min", "archmagos: on", "commit: on"];
+		const mine = ["notify: off", "sound: off", "volume: 40", "toast: off", "idle: 7 min", "archmagos: on", "commit: on", "apothecary: all"];
 		await config();
 		for (const l of mine) expect(notes.at(-1)).toContain(`${l} (this session)`);
 		sm.sid = "sess-A";
@@ -3223,6 +3225,40 @@ describe("the commit setting", () => {
 		sm.sid = "sess-A";
 		await s.commands["strategium-config"].handler("", ctx);
 		expect(notes.at(-1)).toContain("commit: off (STRATEGIUM_COMMIT)");
+	});
+});
+
+describe("the apothecary setting", () => {
+	test("risk by default; STRATEGIUM_APOTHECARY takes all|risk|untrusted|off, anything else falls back to risk, and status reports it", async () => {
+		const s = setup();
+		expect(await s.call({ action: "status" })).toContain("APOTHECARY risk (STRATEGIUM_APOTHECARY)\n");
+		for (const v of ["all", "UNTRUSTED", " off "]) {
+			process.env.STRATEGIUM_APOTHECARY = v;
+			expect(await s.call({ action: "status" })).toContain(`APOTHECARY ${v.trim().toLowerCase()} (STRATEGIUM_APOTHECARY)\n`);
+		}
+		process.env.STRATEGIUM_APOTHECARY = "sometimes";
+		expect(await s.call({ action: "status" })).toContain("APOTHECARY risk (STRATEGIUM_APOTHECARY)\n");
+		delete process.env.STRATEGIUM_APOTHECARY;
+	});
+
+	test("/strategium-config apothecary <level> wins over the env for this session only; a bad level is refused with the usage", async () => {
+		process.env.STRATEGIUM_APOTHECARY = "off";
+		const s = setup();
+		await s.sub("config", "apothecary all");
+		expect(s.notes.at(-1)).toContain("apothecary: all (this session)");
+		expect(await s.call({ action: "status" })).toContain("APOTHECARY all (this session)\n");
+		const n: string[] = [];
+		await s.commands["strategium-config"].handler("", shared("sess-0002", s.dir, s.footer, n).ctx);
+		expect(n.at(-1)).toContain("apothecary: off (STRATEGIUM_APOTHECARY)");
+		await s.sub("config", "apothecary untrusted");
+		expect(s.notes.at(-1)).toContain("apothecary: untrusted (this session)");
+		await s.sub("config", "apothecary off");
+		expect(s.notes.at(-1)).toContain("apothecary: off (this session)");
+		await s.sub("config", "apothecary risk");
+		expect(s.notes.at(-1)).toContain("apothecary: risk (this session)");
+		await s.sub("config", "apothecary maybe");
+		expect(s.notes.at(-1)).toContain("or apothecary all|risk|untrusted|off");
+		delete process.env.STRATEGIUM_APOTHECARY;
 	});
 });
 
@@ -4152,7 +4188,7 @@ describe("cockpit", () => {
 	test("/strategium-config no longer takes cockpit on|off and lists no cockpit line", async () => {
 		const s = setup();
 		await s.sub("config", "cockpit on");
-		expect(s.notes.at(-1)).toContain("config takes notify on|off or idle <min>, or archmagos on|off, or vox-silence on|off, or commit on|off, or sound on|off, or toast on|off, or volume <0-100> [preview], or cockpit-key <key>, or cockpit-theme <name>, or relic on|off|default, or servo-skull on|off|default, or names on|off|default, or vault <absolute folder>|off|default; the other settings live in ~/.omp/agent/.env");
+		expect(s.notes.at(-1)).toContain("config takes notify on|off or idle <min>, or archmagos on|off, or vox-silence on|off, or commit on|off, or apothecary all|risk|untrusted|off, or sound on|off, or toast on|off, or volume <0-100> [preview], or cockpit-key <key>, or cockpit-theme <name>, or relic on|off|default, or servo-skull on|off|default, or names on|off|default, or vault <absolute folder>|off|default; the other settings live in ~/.omp/agent/.env");
 		await s.sub("config");
 		expect(s.notes.at(-1)).not.toContain("cockpit:");
 	});
