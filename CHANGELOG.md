@@ -1,3 +1,16 @@
+## [0.2.78] - 2026-11-29
+
+### 🐛 Bug Fixes
+
+- *(cockpit)* Pass mouse off as omp 19.3 expects
+
+### 📚 Documentation
+
+- *(ci)* Name the omp 19.3 leg; scratch folder per version
+
+### ⚙️ Miscellaneous Tasks
+
+- *(tui-shot)* Run the replays on omp 19.3 too
 ## [0.2.77] - 2026-11-29
 
 ### 🐛 Bug Fixes
