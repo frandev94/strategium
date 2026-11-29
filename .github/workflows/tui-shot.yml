@@ -21,7 +21,8 @@ permissions:
 
 jobs:
   tui-shot:
-    name: tui-shot (omp ${{ matrix.omp }})
+    name: tui-shot (omp ${{ matrix.omp }}, shard ${{ matrix.shard }}/3)
+    # Sharded so each job stays under 5 min: shot.ts --shard splits the replays by a measured-seconds table (SHARD_SECS in shot.ts); refresh it when replays change much.
     # Real omp under ConPTY plus headless Edge, no model calls; the pin leg runs the omp devDependency, the other legs install that omp version.
     runs-on: windows-latest
     timeout-minutes: 15
@@ -29,6 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         omp: [pin, '19.3.0']
+        shard: [1, 2, 3]
     env:
       OMP: '${{ github.workspace }}\node_modules\.bin\omp.exe'
       # runner.* is not available in jobs.<id>.env; OUT is derived in the steps from $RUNNER_TEMP.
@@ -47,14 +49,14 @@ jobs:
       - name: Replays
         id: replays
         shell: bash
-        run: bun tools/tui-shot/shot.ts --all --no-png --omp="$OMP" --out="$RUNNER_TEMP/tui-shot" 2>&1 | tee "$RUNNER_TEMP/tui-shot.log"
+        run: bun tools/tui-shot/shot.ts --all --shard=${{ matrix.shard }}/3 --no-png --omp="$OMP" --out="$RUNNER_TEMP/tui-shot" 2>&1 | tee "$RUNNER_TEMP/tui-shot.log"
       - name: Summary table
         # Also on green: the table is the only place that shows which KNOWN scenarios still pin an upstream limit.
         if: always() && steps.replays.outcome != 'skipped'
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/tui-shot.log" ]; then
-            { echo "### omp ${{ matrix.omp }}${{ matrix.omp != 'pin' && ' (KNOWN rows may pass here: omp 19 fixed the limit upstream)' || '' }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### omp ${{ matrix.omp }}, shard ${{ matrix.shard }}/3${{ matrix.omp != 'pin' && ' (KNOWN rows may pass here: omp 19 fixed the limit upstream)' || '' }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: PNGs of the failing scenarios
         if: failure() && steps.replays.outcome == 'failure'
@@ -68,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: tui-shot-omp-${{ matrix.omp }}
+          name: tui-shot-omp-${{ matrix.omp }}-shard-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}\tui-shot
             ${{ runner.temp }}\tui-shot.log

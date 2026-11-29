@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
+import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
 
 const cancelled = (rows: string[]) => askRows(rows).some(r => r.toLowerCase().includes("cancel"));
 test("askRows: the startup tip's 'cancels' above the ask is ignored", () => {
@@ -207,4 +207,23 @@ test("snapOf names the missing checkpoint and the ones it has", () => {
 	const C = { s: new Map([["a", snap([["x"]])], ["b", snap([["y"]])]]) } as any;
 	expect(snapOf(C, "a")).toBe(C.s.get("a"));
 	expect(() => snapOf(C, "zz")).toThrow('no snapshot "zz" (have: a, b)');
+});
+
+test("parseArgs --shard: I/N, 1-based, only with --all; bad values are usage errors", () => {
+	expect(args(["--all", "--shard=2/3"]).shard).toEqual([2, 3]);
+	expect(args(["--all", "--shard", "1/1"]).shard).toEqual([1, 1]);
+	expect(args(["--all"]).shard).toBeNull();
+	for (const bad of ["0/3", "4/3", "1", "a/b", "1/0", "-1/3", "1/3/5", ""]) expect(parseArgs(["--all", `--shard=${bad}`])).toHaveProperty("error");
+	expect(parseArgs(["--shard=1/3"])).toHaveProperty("error");
+});
+
+test("shardOf: shards are disjoint, cover every scenario and differ by at most the largest item", () => {
+	const names = [...Object.keys(REPLAYS), "brand-new-one"]; // an unknown name counts 15 s
+	for (const n of [1, 2, 3, 5]) {
+		const shards = Array.from({ length: n }, (_, k) => shardOf(names, k + 1, n));
+		expect(shards.flat().sort()).toEqual([...names].sort());
+		const w = (x: string) => SHARD_SECS[x] ?? 15, loads = shards.map(s => s.reduce((t, x) => t + w(x), 0));
+		expect(Math.max(...loads) - Math.min(...loads)).toBeLessThanOrEqual(Math.max(...names.map(w)));
+	}
+	expect(shardOf(names, 1, 3)).toEqual(shardOf(names, 1, 3));
 });

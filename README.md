@@ -405,7 +405,7 @@ bun run check                     # strict TypeScript over the extension
 bun test                          # timer, claims across processes, the extension through a fake host, alarm WAVs
 ```
 
-On pull requests that touch `extensions/`, `tools/tui-shot/`, `skills/strategium/todo.ts` and `alarm/` (both imported by the cockpit), `package.json`/`bun.lock` (the omp pin) or the workflow itself, `.github/workflows/tui-shot.yml` also runs the real-omp tui-shot replays on Windows (`bun tools/tui-shot/shot.ts --all --no-png`), in two legs: omp from the pinned devDependency and omp 19.3.0 (installed in a scratch folder).
+On pull requests that touch `extensions/`, `tools/tui-shot/`, `skills/strategium/todo.ts` and `alarm/` (both imported by the cockpit), `package.json`/`bun.lock` (the omp pin) or the workflow itself, `.github/workflows/tui-shot.yml` also runs the real-omp tui-shot replays on Windows (`bun tools/tui-shot/shot.ts --all --no-png`), in two legs: omp from the pinned devDependency and omp 19.3.0 (installed in a scratch folder), each split in three time-balanced shards (`--shard=I/3`) so every job stays under 5 minutes.
 
 ```
 extensions/strategium/            the extension (tool, command, timer, edit guard)
