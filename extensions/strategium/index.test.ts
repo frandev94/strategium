@@ -9052,7 +9052,7 @@ describe("agent names (#133)", () => {
 	const spawn = (s: S, agent: string, spawnKey?: string, extra: object = {}) => s.handlers.before_subagent_spawn[0]({ agent, spawnKey, ...extra }, s.ctx) as Verdict;
 	const task = (s: S, items: object[]) => s.handlers.tool_call[0]({ toolName: "task", input: { tasks: items } }, s.ctx) as Verdict;
 	const item = (agent: string, name?: string, extra: object = {}) => ({ agent, name, task: "do the work", ...extra });
-	const saved = (s: S) => JSON.parse(readFileSync(join(s.dir, "runs", "sess-0001.json"), "utf8")) as { names?: Record<string, unknown>[]; agents?: Record<string, { id: string }>; builds?: Record<string, number> };
+	const saved = (s: S) => JSON.parse(readFileSync(join(s.dir, "runs", "sess-0001.json"), "utf8")) as { names?: Record<string, unknown>[]; agents?: Record<string, { id: string }>; builds?: Record<string, number>; penance?: Record<string, { tier: string; reason: string }> };
 	const GUARD = "strategium action name";
 
 	describe("names off (the default)", () => {
@@ -9422,6 +9422,52 @@ describe("agent names (#133)", () => {
 			const name = await nameOf(s, { agent: "veteran", squad: "S2" });
 			expect(spawn(s, "veteran", name)?.model).toBe("@task:high");
 			expect(saved(s).names?.find(e => e.name === name)?.spawned).toBe(true);
+		});
+
+		describe("a stated penance tier (#202)", () => {
+			const penance = (s: S) => saved(s).penance;
+			const firstBuilt = async () => {
+				const s = await open();
+				spawn(s, "battle-brother", await nameOf(s, { agent: "battle-brother", squad: "S1" }));
+				return s;
+			};
+
+			test("name with tier and reason answers a name, and that Penitent runs on the stated tier", async () => {
+				const s = await firstBuilt();
+				const next = await nameOf(s, { agent: "battle-brother", squad: "S1", tier: "light", reason: "NON-BLOCKING wording" });
+				expect(penance(s)?.S1).toEqual({ tier: "light", reason: "NON-BLOCKING wording" });
+				expect(spawn(s, "battle-brother", `${next}-2`)).toEqual({ model: "@smol:medium", note: "Strategium tier light" });
+				expect(penance(s)).toEqual({});
+			});
+
+			test("a call refused later (a bad source) leaves no stated tier", async () => {
+				const s = await firstBuilt();
+				expect(await s.call({ action: "name", agent: "battle-brother", squad: "S1", source: "Nobody", tier: "heavy", reason: "x" })).toStartWith("ERROR");
+				expect(penance(s)).toBeUndefined();
+				const next = await nameOf(s, { agent: "battle-brother", squad: "S1" });
+				expect(spawn(s, "battle-brother", `${next}-2`)?.model).toBe("@task:medium");
+			});
+
+			test("a redraft drops a stated tier: the new builder's penance follows the ladder", async () => {
+				const s = await firstBuilt();
+				await nameOf(s, { agent: "battle-brother", squad: "S1", tier: "heavy", reason: "logic BLOCKING" });
+				await s.call({ action: "redraft" });
+				expect(penance(s)).toBeUndefined();
+				await s.call({ action: "slices", slices: SQUADS });
+				const first = await nameOf(s, { agent: "battle-brother", squad: "S1" });
+				expect(spawn(s, "battle-brother", first)?.model).toBe("@smol:medium");
+				const next = await nameOf(s, { agent: "battle-brother", squad: "S1" });
+				expect(spawn(s, "battle-brother", `${next}-2`)?.model).toBe("@task:medium");
+			});
+
+			test("the veteran spends a stated tier, so a later battle-brother does not inherit it", async () => {
+				const s = await firstBuilt();
+				await nameOf(s, { agent: "battle-brother", squad: "S1", tier: "light", reason: "wording" });
+				expect(spawn(s, "veteran", await nameOf(s, { agent: "veteran", squad: "S1" }))?.model).toBe("@task:high");
+				expect(penance(s)).toEqual({});
+				const next = await nameOf(s, { agent: "battle-brother", squad: "S1" });
+				expect(spawn(s, "battle-brother", `${next}-2`)?.model).toBe("@task:medium");
+			});
 		});
 
 		test("after a redraft the same squad id gets a new surname and is a Brother again", async () => {
