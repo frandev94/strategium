@@ -178,6 +178,21 @@ describe("heredoc openers bash does not open (#216)", () => {
 		"still allows %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
 });
 
+// penance: the span model belongs to the scan reading only; line and blind stay as main read them
+describe("heredoc openers after unclosed spans (#216 penance)", () => {
+	test.each(["echo [[ x", "echo ${x:-(}", "echo ${x:-'}", "echo $[ (", "echo \\"])("refuses runner after %j", h =>
+		expect(bashBlock(`${h}\ncat <<Z\n"\nZ\nbun test; echo "x"`)).toContain(RUNNER_MSG));
+	test.each(["echo [[ x", "echo ${x:-(}", "echo ${x:-'}"])("refuses write after %j", h =>
+		expect(bashBlock(`${h}\ncat <<Z\n"\nZ\nrm f; echo "x"`)).toContain(WRITE_MSG));
+	test("a real heredoc on a later line after ${x:-(} still strips its body", () =>
+		expect(bashBlock("echo ${x:-(}\ncat <<Z\nbun test\nZ")).toBeUndefined());
+});
+describe("span reading is an extra reading (#216 penance 1)", () => {
+	test.each(["echo ${x/(/}; cat <<EOF\nit's\nEOF\nbun test\necho 'ok'", "x=$((cd a; ls) ); cat <<EOF\nit's\nEOF\nbun test\necho 'ok'",
+		"echo $(( (1+(2)) <<Z ))\nbun test\nZ", "a=(1 2); echo $((a[1]<<Z))\nbun test\nZ", "echo $((1+\n2<<Z))\nbun test\nZ"])(
+		"refuses runner in %j", cmd => expect(bashBlock(cmd)).toContain(RUNNER_MSG));
+	test.each(["(cd .); cat <<Z\nbun test\nZ", 'echo "$(("; cat <<Z\nbun test\nZ'])("allows %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
+});
 describe("checkSlices", () => {
 	const s = (id: string, files: string[], parallel = true) => ({ id, parallel, files });
 	test("a folder overlaps its files, a name prefix does not", () => {
