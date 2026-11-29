@@ -1566,7 +1566,7 @@ function linesOf(v: unknown) {
 	return l;
 }
 
-/** Run one scenario; returns [result, first failing check]. A pass prints one line; a fail prints the buffered detail (omp command, a line per check) then FAIL NAME (R). The detail always goes to OUT/NAME.log. */
+/** Run one scenario; returns [result, first failing check, seconds, seconds to the extension's first tick (null: none)]. A pass prints one line; a fail prints the buffered detail (omp command, a line per check) then FAIL NAME (R). The detail always goes to OUT/NAME.log. */
 async function replay(name: string): Promise<[string, string | null, number, number | null]> {
 	const sc = REPLAYS[name], sfx = SFX + "-" + name;
 	const pdir = sc.ponytail ? findPony() : null;
@@ -1609,6 +1609,11 @@ async function replay(name: string): Promise<[string, string | null, number, num
 				err = `checks raised ${(e as Error).name}: ${(e as Error).message}`;
 			}
 		}
+	} catch (e) { // the harness itself broke (page, Edge, disk): the buffered detail is the only context, so spill it before the crash
+		out.push(`   ERROR ${(e as Error).name}: ${(e as Error).message}`);
+		writeFileSync(join(OUT, `${name}.log`), out.join("\n") + "\n");
+		for (const l of out) console.log(l);
+		throw e;
 	} finally {
 		R.cleanup();
 	}
@@ -1649,7 +1654,6 @@ export function replayLines(name: string, r: string, res: string, secs: number, 
 export function totalLine(rows: Row[], shard: [number, number] | null = null) {
 	return `total ${rows.reduce((t, row) => t + row[5], 0).toFixed(1)}s over ${rows.length} scenarios${shard ? ` (shard ${shard[0]}/${shard[1]})` : ""}`;
 }
-/** --all: 1 if any scenario that is not OPEN did not PASS. */
 /** Seconds each replay took on omp 19.3 (CI, --no-png), for --shard. Refresh when replays change much; an unlisted one counts SHARD_DEFAULT_SECS. */
 export const SHARD_SECS: Record<string, number> = {
 	"run-end-closes": 65, "cockpit-transcript": 44, "esc-close": 41, "cockpit-detail": 39, "cockpit-cursor": 37, "servo-skull-box": 22, "fullscreen-resize": 19,
@@ -1668,6 +1672,7 @@ export function shardOf(names: string[], i: number, n: number, secs: Record<stri
 	}
 	return names.filter(x => mine.has(x));
 }
+/** --all: 1 if any scenario that is not OPEN did not PASS. */
 export function allExit(rows: Row[]) {
 	return rows.some(([, , kind, res]) => kind !== "OPEN" && res !== "PASS") ? 1 : 0;
 }
