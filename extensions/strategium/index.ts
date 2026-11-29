@@ -113,7 +113,7 @@ type SessionCtx = {
 	ui: {
 		notify(message: string, level?: "info" | "warning" | "error"): void;
 		setStatus(key: string, value: string | undefined): void;
-		custom?(factory: (tui: Tui, theme: unknown, keybindings: unknown, done: (result?: unknown) => void) => Component, options?: { overlay?: boolean; fullscreen?: boolean; mouse?: boolean; overlayOptions?: object }): unknown;
+		custom?(factory: (tui: Tui, theme: unknown, keybindings: unknown, done: (result?: unknown) => void) => Component, options?: { overlay?: boolean; fullscreen?: boolean; mouse?: "off"; overlayOptions?: object }): unknown;
 	};
 	setInterval(fn: () => void, ms: number): unknown;
 	// The host's model APIs, used by the cockpit servo-skull; a host without them leaves the servo-skull with a reason row.
@@ -2747,7 +2747,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						},
 					};
 				},
-				{ overlay: true, fullscreen: true, mouse: false, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: false } },
+				{ overlay: true, fullscreen: true, mouse: "off", overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: false } },
 			),
 		).catch(() => (cockpit.close ?? closed)());
 	};

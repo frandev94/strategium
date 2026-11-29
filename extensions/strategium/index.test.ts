@@ -5344,7 +5344,7 @@ describe("cockpit", () => {
 			expect(ui.opened[0].options).toEqual({
 				overlay: true,
 				fullscreen: true,
-				mouse: false,
+				mouse: "off", // omp 19 reads a MouseTracking mode: false made it write "ESC[?undefinedh" on close
 				overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: false },
 			});
 			const lines = ui.opened[0].component.render(100).join("\n");

@@ -21,9 +21,14 @@ permissions:
 
 jobs:
   tui-shot:
-    # Real omp under ConPTY plus headless Edge, no model calls; omp is the devDependency pin.
+    name: tui-shot (omp ${{ matrix.omp }})
+    # Real omp under ConPTY plus headless Edge, no model calls; the pin leg runs the omp devDependency, the other legs install that omp version.
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        omp: [pin, '19.3.0']
     env:
       OMP: '${{ github.workspace }}\node_modules\.bin\omp.exe'
       # runner.* is not available in jobs.<id>.env; OUT is derived in the steps from $RUNNER_TEMP.
@@ -31,6 +36,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
+      - name: Install omp ${{ matrix.omp }}
+        if: matrix.omp != 'pin'
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/omp-${{ matrix.omp }}" && cd "$RUNNER_TEMP/omp-${{ matrix.omp }}"
+          bun init -y >/dev/null
+          bun add @oh-my-pi/pi-coding-agent@${{ matrix.omp }}
+          echo "OMP=$RUNNER_TEMP\\omp-${{ matrix.omp }}\\node_modules\\.bin\\omp.exe" >> "$GITHUB_ENV"
       - name: Replays
         id: replays
         shell: bash
@@ -41,7 +54,7 @@ jobs:
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/tui-shot.log" ]; then
-            { echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### omp ${{ matrix.omp }}${{ matrix.omp != 'pin' && ' (KNOWN rows may pass here: omp 19 fixed the limit upstream)' || '' }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: PNGs of the failing scenarios
         if: failure() && steps.replays.outcome == 'failure'
@@ -55,7 +68,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: tui-shot
+          name: tui-shot-omp-${{ matrix.omp }}
           path: |
             ${{ runner.temp }}\tui-shot
             ${{ runner.temp }}\tui-shot.log

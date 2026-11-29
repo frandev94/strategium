@@ -989,9 +989,14 @@ async function stepsSelect(R: Run) {
 	await R.key("q"); await R.waitQuiet(1.0, 3.0); await R.key("down"); await R.key("enter"); await R.sleep(1.0); await R.snap("after-q");
 }
 function checksSelect(C: Ctx) {
-	const sel = C.R.logEvents().filter(e => e.ev === "select");
+	const sel = C.R.logEvents().filter(e => e.ev === "select"), s = snapOf(C, "after-q");
+	if (s.rowsText.some(r => /\bv19\.\d+\.\d+/.test(r))) {
+		// omp 19.x hands the keys to the dialog opened behind the cockpit (the limit below is gone there): down+enter picks No, and the select is closed after q.
+		C.ck("held: the select got the keys and answered No (omp 19.x)", sel.length === 1 && sel[0].value === "No", sel);
+		C.ck("after-q: the select is closed (omp 19.x)", s.type === "normal" && !s.has("REPLAY select"), s.type, null, s);
+		return;
+	}
 	C.ck("held: no select value (keys went to the cockpit)", sel.length === 0, sel);
-	const s = snapOf(C, "after-q");
 	C.ck("after-q: still no value", sel.length === 0, sel);
 	C.ck("after-q: the select is still drawn (the omp limit F9 cannot reach)", s.type === "normal" && s.has("REPLAY select"), s.type, null, s);
 }
