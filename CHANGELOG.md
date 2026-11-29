@@ -1,3 +1,9 @@
+## [0.2.76] - 2026-11-29
+
+### 🐛 Bug Fixes
+
+- *(cockpit)* The default cockpit key is alt+x
+- *(tui-shot)* Replays open the cockpit with Alt+X
 ## [0.2.75] - 2026-11-29
 
 ### 🚀 Features
