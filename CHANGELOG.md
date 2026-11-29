@@ -1,3 +1,18 @@
+## [0.2.81] - 2026-11-29
+
+### 🚀 Features
+
+- *(tui-shot)* Per-replay timings and quiet green output
+
+### 🐛 Bug Fixes
+
+- *(tui-shot)* Print a replay's detail when it throws
+- *(guard)* No heredoc after an escaped << or inside arithmetic and expansions
+- *(guard)* Read heredoc spans in an extra reading only
+
+### ⚙️ Miscellaneous Tasks
+
+- *(tui-shot)* Split the replays into three shards per omp leg
 ## [0.2.80] - 2026-11-29
 
 ### 🚀 Features
