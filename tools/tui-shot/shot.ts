@@ -304,6 +304,9 @@ const now = () => Date.now() / 1000;
 
 /** One omp in its own ConPTY, with its own throwaway work dir (state, session, cwd, edge profile) under OUT. */
 export class Run {
+	/** Seconds from the Run's creation to the extension's first heartbeat (null until seen). */
+	tick: number | null = null;
+	readonly t0 = now();
 	cols = COLS;
 	rows = ROWS;
 	work: string;
@@ -459,6 +462,7 @@ export class Run {
 	async waitBeat() {
 		const end = now() + 60;
 		while (!existsSync(this.beat) && now() < end) await Bun.sleep(100);
+		if (this.tick === null && existsSync(this.beat)) this.tick = now() - this.t0;
 		if (!existsSync(this.beat))
 			throw new Error(`extension never ticked: no run heartbeat in ${this.state}; omp said: ${JSON.stringify(this.out.subarray(-400).toString("utf8"))}`);
 	}
@@ -1557,16 +1561,17 @@ function linesOf(v: unknown) {
 	return l;
 }
 
-/** Run one scenario; returns [result, first failing check]. Prints one line per check, then PASS/FAIL NAME (R). */
-async function replay(name: string): Promise<[string, string | null]> {
+/** Run one scenario; returns [result, first failing check]. A pass prints one line; a fail prints the buffered detail (omp command, a line per check) then FAIL NAME (R). The detail always goes to OUT/NAME.log. */
+async function replay(name: string): Promise<[string, string | null, number, number | null]> {
 	const sc = REPLAYS[name], sfx = SFX + "-" + name;
 	const pdir = sc.ponytail ? findPony() : null;
 	if (sc.ponytail && !pdir) {
 		console.log(`SKIP ${name} (${sc.r}): ponytail plugin not found`);
-		return ["SKIP", "ponytail plugin not found"];
+		return ["SKIP", "ponytail plugin not found", 0, null];
 	}
+	const t0 = now(), out: string[] = [];
 	const R = new Run(sc.seed, sfx, sc.ext ?? false, pdir, replayServoSkull(sc, A.servoSkull), sc.names ?? false);
-	console.log(`== ${name} (${sc.r}, ${sc.kind})\n   omp: ${R.cmd}`);
+	out.push(`== ${name} (${sc.r}, ${sc.kind})`, `   omp: ${R.cmd}`);
 	let err: string | null = null, C: Ctx;
 	try {
 		try {
@@ -1604,20 +1609,22 @@ async function replay(name: string): Promise<[string, string | null]> {
 	}
 	let first: string | null = null;
 	for (const [n, ok, got, want, snap] of C.results) {
-		console.log(`   ${ok ? "ok  " : "FAIL"} ${n}` + (ok ? "" : `: got ${repr(got)}` + (want !== null ? `, expected ${repr(want)}` : "")));
+		out.push(`   ${ok ? "ok  " : "FAIL"} ${n}` + (ok ? "" : `: got ${repr(got)}` + (want !== null ? `, expected ${repr(want)}` : "")));
 		if (ok) continue;
 		first ??= n;
-		if (got !== null && want !== null) for (const l of unifiedDiff(linesOf(want), linesOf(got), "expected", "got")) console.log("        " + l);
+		if (got !== null && want !== null) for (const l of unifiedDiff(linesOf(want), linesOf(got), "expected", "got")) out.push("        " + l);
 		if (snap !== null) {
-			console.log(`        screen '${snap.name}' (${snap.cols}x${snap.rows}, ${snap.type}):`);
-			for (const l of snap.dump()) console.log("        " + l);
+			out.push(`        screen '${snap.name}' (${snap.cols}x${snap.rows}, ${snap.type}):`);
+			for (const l of snap.dump()) out.push("        " + l);
 		}
 	}
-	if (err !== null) { console.log(`   ERROR ${err}`); first ??= err; }
-	for (const l of C.notes) console.log("   " + l);
+	if (err !== null) { out.push(`   ERROR ${err}`); first ??= err; }
+	for (const l of C.notes) out.push("   " + l);
 	const res = first === null ? "PASS" : "FAIL";
-	console.log(`${res} ${name} (${sc.r})`);
-	return [res, first];
+	const secs = now() - t0;
+	writeFileSync(join(OUT, `${name}.log`), out.join("\n") + "\n");
+	for (const l of replayLines(name, sc.r, res, secs, out)) console.log(l);
+	return [res, first, secs, R.tick];
 }
 
 function shaOf(plugin: string) {
@@ -1625,10 +1632,17 @@ function shaOf(plugin: string) {
 	return "unknown (no .sha next to the plugin)";
 }
 
-export type Row = [name: string, r: string, kind: string, result: string, first: string | null];
-export const TABLE_HEAD = `${"scenario".padEnd(24)} | ${"R".padEnd(6)} | ${"kind".padEnd(5)} | ${"result".padEnd(6)} | first failing check`;
-export function tableRow([n, r, kind, res, first]: Row) {
-	return `${n.padEnd(24)} | ${r.padEnd(6)} | ${kind.padEnd(5)} | ${res.padEnd(6)} | ${first ?? ""}`;
+export type Row = [name: string, r: string, kind: string, result: string, first: string | null, secs: number, tick: number | null];
+export const TABLE_HEAD = `${"scenario".padEnd(24)} | ${"R".padEnd(6)} | ${"kind".padEnd(5)} | ${"result".padEnd(6)} | ${"secs".padStart(6)} | ${"tick".padStart(6)} | first failing check`;
+export function tableRow([n, r, kind, res, first, secs, tick]: Row) {
+	return `${n.padEnd(24)} | ${r.padEnd(6)} | ${kind.padEnd(5)} | ${res.padEnd(6)} | ${secs.toFixed(1).padStart(6)} | ${(tick === null ? "-" : tick.toFixed(1)).padStart(6)} | ${first ?? ""}`;
+}
+/** What a replay prints: green = one line; anything else = its buffered detail, then the column-0 `RESULT NAME (R)` line the workflow greps. */
+export function replayLines(name: string, r: string, res: string, secs: number, detail: string[]): string[] {
+	return res === "PASS" ? [`PASS ${name} (${r}) ${secs.toFixed(1)}s`] : [...detail, `${res} ${name} (${r})`];
+}
+export function totalLine(rows: Row[]) {
+	return `total ${rows.reduce((t, row) => t + row[5], 0).toFixed(1)}s over ${rows.length} scenarios`;
 }
 /** --all: 1 if any scenario that is not OPEN did not PASS. */
 export function allExit(rows: Row[]) {
@@ -1645,8 +1659,9 @@ async function runReplays(): Promise<number> {
 	const rows: Row[] = [];
 	for (const n of names) rows.push([n, REPLAYS[n].r, REPLAYS[n].kind, ...(await replay(n))]);
 	if (!A.all) return rows[0][3] === "PASS" ? 0 : 1;
-	console.log(`\nplugin ${PLUGIN} sha ${shaOf(PLUGIN)}\n${TABLE_HEAD}`);
+	console.log(`\n${TABLE_HEAD}`);
 	for (const row of rows) console.log(tableRow(row));
+	console.log(totalLine(rows));
 	return allExit(rows);
 }
 

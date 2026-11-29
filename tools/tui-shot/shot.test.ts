@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, squadMarks, tableRow, TABLE_HEAD, unifiedDiff } from "./shot";
+import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
 
 const cancelled = (rows: string[]) => askRows(rows).some(r => r.toLowerCase().includes("cancel"));
 test("askRows: the startup tip's 'cancels' above the ask is ignored", () => {
@@ -162,12 +162,20 @@ test("unifiedDiff: header, hunk range and 3 lines of context", () => {
 	expect(unifiedDiff([], ["x"], "expected", "got")).toEqual(["--- expected", "+++ got", "@@ -0,0 +1 @@", "+x"]);
 });
 
-test("table rows pad to 24/6/5/6 and --all ignores OPEN rows", () => {
-	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null], ["ponytail-notice", "R16", "OPEN", "SKIP", "ponytail plugin not found"]];
-	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result | first failing check");
-	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   | ");
+test("table rows pad to 24/6/5/6, add secs and tick columns, and --all ignores OPEN rows", () => {
+	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null, 12.34, 3.2], ["ponytail-notice", "R16", "OPEN", "SKIP", "ponytail plugin not found", 0, null]];
+	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result |   secs |   tick | first failing check");
+	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   |   12.3 |    3.2 | ");
+	expect(tableRow(rows[1])).toBe("ponytail-notice          | R16    | OPEN  | SKIP   |    0.0 |      - | ponytail plugin not found");
+	expect(totalLine(rows)).toBe("total 12.3s over 2 scenarios");
 	expect(allExit(rows)).toBe(0);
-	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit"]])).toBe(1);
+	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit", 1, 1]])).toBe(1);
+});
+
+test("replayLines: a pass is one line, a fail keeps its detail and the column-0 FAIL line", () => {
+	const detail = ["== x (R1, FIXED)", "   omp: omp", "   ok   a", "   FAIL b: got 1"];
+	expect(replayLines("x", "R1", "PASS", 4.56, detail)).toEqual(["PASS x (R1) 4.6s"]);
+	expect(replayLines("x", "R1", "FAIL", 4.56, detail)).toEqual([...detail, "FAIL x (R1)"]);
 });
 
 test("rec() writes a win32-input-mode record", () => {
