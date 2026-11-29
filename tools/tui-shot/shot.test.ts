@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, squadMarks, tableRow, TABLE_HEAD, unifiedDiff } from "./shot";
+import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
 
 const cancelled = (rows: string[]) => askRows(rows).some(r => r.toLowerCase().includes("cancel"));
 test("askRows: the startup tip's 'cancels' above the ask is ignored", () => {
@@ -162,12 +162,20 @@ test("unifiedDiff: header, hunk range and 3 lines of context", () => {
 	expect(unifiedDiff([], ["x"], "expected", "got")).toEqual(["--- expected", "+++ got", "@@ -0,0 +1 @@", "+x"]);
 });
 
-test("table rows pad to 24/6/5/6 and --all ignores OPEN rows", () => {
-	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null], ["ponytail-notice", "R16", "OPEN", "SKIP", "ponytail plugin not found"]];
-	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result | first failing check");
-	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   | ");
+test("table rows pad to 24/6/5/6, add secs and tick columns, and --all ignores OPEN rows", () => {
+	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null, 12.34, 3.2], ["ponytail-notice", "R16", "OPEN", "SKIP", "ponytail plugin not found", 0, null]];
+	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result |   secs |   tick | first failing check");
+	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   |   12.3 |    3.2 | ");
+	expect(tableRow(rows[1])).toBe("ponytail-notice          | R16    | OPEN  | SKIP   |    0.0 |      - | ponytail plugin not found");
+	expect(totalLine(rows)).toBe("total 12.3s over 2 scenarios");
 	expect(allExit(rows)).toBe(0);
-	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit"]])).toBe(1);
+	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit", 1, 1]])).toBe(1);
+});
+
+test("replayLines: a pass is one line, a fail keeps its detail and the column-0 FAIL line", () => {
+	const detail = ["== x (R1, FIXED)", "   omp: omp", "   ok   a", "   FAIL b: got 1"];
+	expect(replayLines("x", "R1", "PASS", 4.56, detail)).toEqual(["PASS x (R1) 4.6s"]);
+	expect(replayLines("x", "R1", "FAIL", 4.56, detail)).toEqual([...detail, "FAIL x (R1)"]);
 });
 
 test("rec() writes a win32-input-mode record", () => {
@@ -199,4 +207,23 @@ test("snapOf names the missing checkpoint and the ones it has", () => {
 	const C = { s: new Map([["a", snap([["x"]])], ["b", snap([["y"]])]]) } as any;
 	expect(snapOf(C, "a")).toBe(C.s.get("a"));
 	expect(() => snapOf(C, "zz")).toThrow('no snapshot "zz" (have: a, b)');
+});
+
+test("parseArgs --shard: I/N, 1-based, only with --all; bad values are usage errors", () => {
+	expect(args(["--all", "--shard=2/3"]).shard).toEqual([2, 3]);
+	expect(args(["--all", "--shard", "1/1"]).shard).toEqual([1, 1]);
+	expect(args(["--all"]).shard).toBeNull();
+	for (const bad of ["0/3", "4/3", "1", "a/b", "1/0", "-1/3", "1/3/5", ""]) expect(parseArgs(["--all", `--shard=${bad}`])).toHaveProperty("error");
+	expect(parseArgs(["--shard=1/3"])).toHaveProperty("error");
+});
+
+test("shardOf: shards are disjoint, cover every scenario and differ by at most the largest item", () => {
+	const names = [...Object.keys(REPLAYS), "brand-new-one"]; // an unknown name counts 15 s
+	for (const n of [1, 2, 3, 5]) {
+		const shards = Array.from({ length: n }, (_, k) => shardOf(names, k + 1, n));
+		expect(shards.flat().sort()).toEqual([...names].sort());
+		const w = (x: string) => SHARD_SECS[x] ?? 15, loads = shards.map(s => s.reduce((t, x) => t + w(x), 0));
+		expect(Math.max(...loads) - Math.min(...loads)).toBeLessThanOrEqual(Math.max(...names.map(w)));
+	}
+	expect(shardOf(names, 1, 3)).toEqual(shardOf(names, 1, 3));
 });

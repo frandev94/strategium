@@ -2,14 +2,14 @@ const USAGE = `Run the real omp + this plugin in a Windows ConPTY, seed a run, a
 
   bun tools/tui-shot/shot.ts [--seed=scriptorium|skirmish|timed|restart|live|signal|detail|transcript] [--ponytail[=DIR]] [--relic] [--servo-skull[=TEXT]] [--suffix=-x] [--plugin=DIR]
                              [--out=DIR] [--omp=EXE] [--edge=EXE] [--no-png]
-  bun tools/tui-shot/shot.ts --replay=NAME | --all  [--plugin=DIR] [--suffix=-x] [--out=DIR] [--omp=EXE] [--edge=EXE] [--no-png] [--all-png] [--keep-work]
+  bun tools/tui-shot/shot.ts --replay=NAME | --all  [--plugin=DIR] [--suffix=-x] [--out=DIR] [--omp=EXE] [--edge=EXE] [--shard=I/N] [--no-png] [--all-png] [--keep-work]
 
 Default mode writes screen<sfx>.* (the footer the seeded run draws, before Alt+X) and overlay<sfx>.* (after Alt+X).
 --ponytail[=DIR]: also load the ponytail omp plugin (second -e), default dir found under ~/.omp/plugins; suffix defaults to -ponytail.
 --relic: start omp with STRATEGIUM_RELIC=1 and add -relic to the suffix (screen-relic.*, overlay-relic.*, replay work dirs) unless --suffix is given. Without it STRATEGIUM_RELIC=0, whatever the caller's environment holds, so a shot or replay never depends on it.
 --servo-skull[=TEXT]: start omp with STRATEGIUM_SERVO_SKULL=1 and the test hook STRATEGIUM_SERVO_SKULL_FAKE=TEXT (default: a fixed two-clause sentence), so the cockpit draws a servo-skull summary with no model call; adds -servo-skull to the suffix unless --suffix is given. Without it both are pinned off (STRATEGIUM_SERVO_SKULL=0, FAKE empty), whatever the caller's environment holds. Applies to shots and to --replay/--all; the servo-skull-box replay runs with the servo-skull on and its own fixed text either way.
 --replay=NAME runs one regression scenario (REPLAYS below): keys, resizes and waits in the real omp, text checks on the screen xterm.js holds at each
-checkpoint; prints PASS/FAIL and exits 0/1 (unknown name: 2). --all runs every scenario and prints a table. --keep-work keeps the work dir (replay.log). --all-png (replays) shoots every snapshot, not only the png=True ones.
+checkpoint; prints PASS/FAIL and exits 0/1 (unknown name: 2). --all runs every scenario and prints a table; --all --shard=I/N (1-based) runs only the I-th of N time-balanced slices (CI). --keep-work keeps the work dir (replay.log). --all-png (replays) shoots every snapshot, not only the png=True ones.
 Outputs (default %TEMP%\\strategium-tui-shot): <name>.raw (VT bytes), <name>.html (xterm.js 5.5 vendored in tools/tui-shot/vendor, no network), <name>.png (headless Edge).
 The run is seeded on disk and omp resumes a hand-written session with the same id, so no model call is spent (the replays that need a model use the fake provider in replay-ext.ts).
 `;
@@ -204,7 +204,7 @@ SEEDS.transcript = {
 // --- args: argparse semantics (--x=v and --x v; --ponytail with an optional value), no prefix abbreviations ---
 export interface Args {
 	seed: string; ponytail: string | true | null; relic: boolean; servoSkull: string | null; suffix: string | null; plugin: string; out: string; omp: string | null; edge: string | null;
-	noPng: boolean; allPng: boolean; replay: string | null; all: boolean; keepWork: boolean; help: boolean;
+	noPng: boolean; allPng: boolean; replay: string | null; all: boolean; keepWork: boolean; help: boolean; shard: [number, number] | null;
 }
 /** The child's STRATEGIUM_RELIC: always set, so the caller's own value never changes a shot or a replay. */
 export const relicEnv = (relic: boolean) => ({ STRATEGIUM_RELIC: relic ? "1" : "0" });
@@ -220,7 +220,7 @@ const VALUE: Record<string, keyof Args> = { "--seed": "seed", "--suffix": "suffi
 const FLAG: Record<string, keyof Args> = { "--no-png": "noPng", "--all-png": "allPng", "--all": "all", "--keep-work": "keepWork", "--relic": "relic", "-h": "help", "--help": "help" };
 export function parseArgs(argv: string[]): Args | { error: string } {
 	const a: Args = { seed: "scriptorium", ponytail: null, relic: false, servoSkull: null, suffix: null, plugin: ROOT, out: join(tmpdir(), "strategium-tui-shot"), omp: null, edge: null,
-		noPng: false, allPng: false, replay: null, all: false, keepWork: false, help: false };
+		noPng: false, allPng: false, replay: null, all: false, keepWork: false, help: false, shard: null };
 	const set = a as unknown as Record<string, unknown>;
 	for (let i = 0; i < argv.length; i++) {
 		const tok = argv[i], eq = tok.startsWith("--") ? tok.indexOf("=") : -1;
@@ -237,12 +237,17 @@ export function parseArgs(argv: string[]): Args | { error: string } {
 			if (val !== undefined) a.ponytail = val;
 			else if (next !== undefined && !next.startsWith("-")) a.ponytail = argv[++i];
 			else a.ponytail = true;
+		} else if (name === "--shard") {
+			const v = val ?? (next !== undefined && !next.startsWith("-") ? argv[++i] : undefined), m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(v ?? "");
+			if (!m || +m[1] > +m[2]) return { error: `argument --shard: expected I/N with 1 <= I <= N, got '${v ?? ""}'` };
+			a.shard = [+m[1], +m[2]];
 		} else if (name === "--servo-skull") {
 			if (val !== undefined) a.servoSkull = val;
 			else if (next !== undefined && !next.startsWith("-")) a.servoSkull = argv[++i];
 			else a.servoSkull = SERVO_SKULL_TEXT;
 		} else return { error: `unrecognized arguments: ${tok}` };
 	}
+	if (a.shard && !a.all) return { error: "argument --shard: needs --all" };
 	if (!Object.hasOwn(SEEDS, a.seed)) return { error: `argument --seed: invalid choice: '${a.seed}' (choose from ${Object.keys(SEEDS).map(s => `'${s}'`).join(", ")})` };
 	return a;
 }
@@ -304,6 +309,9 @@ const now = () => Date.now() / 1000;
 
 /** One omp in its own ConPTY, with its own throwaway work dir (state, session, cwd, edge profile) under OUT. */
 export class Run {
+	/** Seconds from the Run's creation to the extension's first heartbeat (null until seen). */
+	tick: number | null = null;
+	readonly t0 = now();
 	cols = COLS;
 	rows = ROWS;
 	work: string;
@@ -459,6 +467,7 @@ export class Run {
 	async waitBeat() {
 		const end = now() + 60;
 		while (!existsSync(this.beat) && now() < end) await Bun.sleep(100);
+		if (this.tick === null && existsSync(this.beat)) this.tick = now() - this.t0;
 		if (!existsSync(this.beat))
 			throw new Error(`extension never ticked: no run heartbeat in ${this.state}; omp said: ${JSON.stringify(this.out.subarray(-400).toString("utf8"))}`);
 	}
@@ -1557,16 +1566,17 @@ function linesOf(v: unknown) {
 	return l;
 }
 
-/** Run one scenario; returns [result, first failing check]. Prints one line per check, then PASS/FAIL NAME (R). */
-async function replay(name: string): Promise<[string, string | null]> {
+/** Run one scenario; returns [result, first failing check, seconds, seconds to the extension's first tick (null: none)]. A pass prints one line; a fail prints the buffered detail (omp command, a line per check) then FAIL NAME (R). The detail always goes to OUT/NAME.log. */
+async function replay(name: string): Promise<[string, string | null, number, number | null]> {
 	const sc = REPLAYS[name], sfx = SFX + "-" + name;
 	const pdir = sc.ponytail ? findPony() : null;
 	if (sc.ponytail && !pdir) {
 		console.log(`SKIP ${name} (${sc.r}): ponytail plugin not found`);
-		return ["SKIP", "ponytail plugin not found"];
+		return ["SKIP", "ponytail plugin not found", 0, null];
 	}
+	const t0 = now(), out: string[] = [];
 	const R = new Run(sc.seed, sfx, sc.ext ?? false, pdir, replayServoSkull(sc, A.servoSkull), sc.names ?? false);
-	console.log(`== ${name} (${sc.r}, ${sc.kind})\n   omp: ${R.cmd}`);
+	out.push(`== ${name} (${sc.r}, ${sc.kind})`, `   omp: ${R.cmd}`);
 	let err: string | null = null, C: Ctx;
 	try {
 		try {
@@ -1599,25 +1609,32 @@ async function replay(name: string): Promise<[string, string | null]> {
 				err = `checks raised ${(e as Error).name}: ${(e as Error).message}`;
 			}
 		}
+	} catch (e) { // the harness itself broke (page, Edge, disk): the buffered detail is the only context, so spill it before the crash
+		out.push(`   ERROR ${(e as Error).name}: ${(e as Error).message}`);
+		writeFileSync(join(OUT, `${name}.log`), out.join("\n") + "\n");
+		for (const l of out) console.log(l);
+		throw e;
 	} finally {
 		R.cleanup();
 	}
 	let first: string | null = null;
 	for (const [n, ok, got, want, snap] of C.results) {
-		console.log(`   ${ok ? "ok  " : "FAIL"} ${n}` + (ok ? "" : `: got ${repr(got)}` + (want !== null ? `, expected ${repr(want)}` : "")));
+		out.push(`   ${ok ? "ok  " : "FAIL"} ${n}` + (ok ? "" : `: got ${repr(got)}` + (want !== null ? `, expected ${repr(want)}` : "")));
 		if (ok) continue;
 		first ??= n;
-		if (got !== null && want !== null) for (const l of unifiedDiff(linesOf(want), linesOf(got), "expected", "got")) console.log("        " + l);
+		if (got !== null && want !== null) for (const l of unifiedDiff(linesOf(want), linesOf(got), "expected", "got")) out.push("        " + l);
 		if (snap !== null) {
-			console.log(`        screen '${snap.name}' (${snap.cols}x${snap.rows}, ${snap.type}):`);
-			for (const l of snap.dump()) console.log("        " + l);
+			out.push(`        screen '${snap.name}' (${snap.cols}x${snap.rows}, ${snap.type}):`);
+			for (const l of snap.dump()) out.push("        " + l);
 		}
 	}
-	if (err !== null) { console.log(`   ERROR ${err}`); first ??= err; }
-	for (const l of C.notes) console.log("   " + l);
+	if (err !== null) { out.push(`   ERROR ${err}`); first ??= err; }
+	for (const l of C.notes) out.push("   " + l);
 	const res = first === null ? "PASS" : "FAIL";
-	console.log(`${res} ${name} (${sc.r})`);
-	return [res, first];
+	const secs = now() - t0;
+	writeFileSync(join(OUT, `${name}.log`), out.join("\n") + "\n");
+	for (const l of replayLines(name, sc.r, res, secs, out)) console.log(l);
+	return [res, first, secs, R.tick];
 }
 
 function shaOf(plugin: string) {
@@ -1625,10 +1642,35 @@ function shaOf(plugin: string) {
 	return "unknown (no .sha next to the plugin)";
 }
 
-export type Row = [name: string, r: string, kind: string, result: string, first: string | null];
-export const TABLE_HEAD = `${"scenario".padEnd(24)} | ${"R".padEnd(6)} | ${"kind".padEnd(5)} | ${"result".padEnd(6)} | first failing check`;
-export function tableRow([n, r, kind, res, first]: Row) {
-	return `${n.padEnd(24)} | ${r.padEnd(6)} | ${kind.padEnd(5)} | ${res.padEnd(6)} | ${first ?? ""}`;
+export type Row = [name: string, r: string, kind: string, result: string, first: string | null, secs: number, tick: number | null];
+export const TABLE_HEAD = `${"scenario".padEnd(24)} | ${"R".padEnd(6)} | ${"kind".padEnd(5)} | ${"result".padEnd(6)} | ${"secs".padStart(6)} | ${"tick".padStart(6)} | first failing check`;
+export function tableRow([n, r, kind, res, first, secs, tick]: Row) {
+	return `${n.padEnd(24)} | ${r.padEnd(6)} | ${kind.padEnd(5)} | ${res.padEnd(6)} | ${secs.toFixed(1).padStart(6)} | ${(tick === null ? "-" : tick.toFixed(1)).padStart(6)} | ${first ?? ""}`;
+}
+/** What a replay prints: green = one line; anything else = its buffered detail, then the column-0 `RESULT NAME (R)` line the workflow greps. */
+export function replayLines(name: string, r: string, res: string, secs: number, detail: string[]): string[] {
+	return res === "PASS" ? [`PASS ${name} (${r}) ${secs.toFixed(1)}s`] : [...detail, `${res} ${name} (${r})`];
+}
+export function totalLine(rows: Row[], shard: [number, number] | null = null) {
+	return `total ${rows.reduce((t, row) => t + row[5], 0).toFixed(1)}s over ${rows.length} scenarios${shard ? ` (shard ${shard[0]}/${shard[1]})` : ""}`;
+}
+/** Seconds each replay took on omp 19.3 (CI, --no-png), for --shard. Refresh when replays change much; an unlisted one counts SHARD_DEFAULT_SECS. */
+export const SHARD_SECS: Record<string, number> = {
+	"run-end-closes": 65, "cockpit-transcript": 44, "esc-close": 41, "cockpit-detail": 39, "cockpit-cursor": 37, "servo-skull-box": 22, "fullscreen-resize": 19,
+	"cockpit-ratings": 18, "ask-behind-cockpit": 18, "select-behind-cockpit": 17, "agent-signal": 17, "agent-live": 16, "agent-cost": 16, "cockpit-names": 15,
+	"frame-edges": 15, "cockpit-restart": 15, "resume-booking": 14, "q-close": 14, "debrief-screen": 12, "capslock-altx": 10, "fullscreen-height": 10,
+	"footer-hint": 9, "seal-row": 8, "glyph-width": 8, "seal-panel": 8, "archmagos": 8, "agent-status": 8, "first-tick-clock": 7, "no-widget": 4, "ponytail-notice": 0,
+};
+export const SHARD_DEFAULT_SECS = 15;
+/** The i-th (1-based) of n slices of `names`: longest first, each to the least loaded slice (ties: the lowest), so the slices differ by at most the largest item. Keeps the input order. */
+export function shardOf(names: string[], i: number, n: number, secs: Record<string, number> = SHARD_SECS): string[] {
+	const w = (x: string) => secs[x] ?? SHARD_DEFAULT_SECS, load = Array<number>(n).fill(0), mine = new Set<string>();
+	for (const x of [...names].sort((a, b) => w(b) - w(a) || (a < b ? -1 : 1))) {
+		const k = load.indexOf(Math.min(...load));
+		load[k] += w(x);
+		if (k === i - 1) mine.add(x);
+	}
+	return names.filter(x => mine.has(x));
 }
 /** --all: 1 if any scenario that is not OPEN did not PASS. */
 export function allExit(rows: Row[]) {
@@ -1640,13 +1682,14 @@ async function runReplays(): Promise<number> {
 		console.log(`unknown replay ${JSON.stringify(A.replay)}; valid names:\n  ` + Object.keys(REPLAYS).join("\n  "));
 		return 2;
 	}
-	const names = A.all ? Object.keys(REPLAYS) : [A.replay!];
-	console.log(`plugin ${PLUGIN} sha ${shaOf(PLUGIN)}`);
+	const names = A.all ? (A.shard ? shardOf(Object.keys(REPLAYS), ...A.shard) : Object.keys(REPLAYS)) : [A.replay!];
+	console.log(`plugin ${PLUGIN} sha ${shaOf(PLUGIN)}${A.shard ? `; shard ${A.shard[0]}/${A.shard[1]}: ${names.length} scenarios` : ""}`);
 	const rows: Row[] = [];
 	for (const n of names) rows.push([n, REPLAYS[n].r, REPLAYS[n].kind, ...(await replay(n))]);
 	if (!A.all) return rows[0][3] === "PASS" ? 0 : 1;
-	console.log(`\nplugin ${PLUGIN} sha ${shaOf(PLUGIN)}\n${TABLE_HEAD}`);
+	console.log(`\n${TABLE_HEAD}`);
 	for (const row of rows) console.log(tableRow(row));
+	console.log(totalLine(rows, A.shard));
 	return allExit(rows);
 }
 
