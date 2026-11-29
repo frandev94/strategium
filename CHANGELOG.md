@@ -1,3 +1,13 @@
+## [0.2.74] - 2026-11-29
+
+### 🐛 Bug Fixes
+
+- *(guard)* A bash-aware quote scan for heredocs and quote blanking
+- *(guard)* The quote scan skips heredoc bodies; a fixture differential
+
+### 🧪 Testing
+
+- *(guard)* Pin the mid-word # rule and the line reading's own catch
 ## [0.2.73] - 2026-11-28
 
 ### 📚 Documentation
