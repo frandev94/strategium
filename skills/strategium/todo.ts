@@ -37,6 +37,9 @@ export const AGENTS: Record<string, string> = {
 	seal: "\u{f047a}", // md-seal: the task waits for the user
 };
 
+/** One todo item: the agent's tag and the text, as plain or glyph tag (the format of the station skeleton). */
+export const todoItem = (agent: string, task: string, glyphs: boolean): string => (glyphs ? `${AGENTS[agent]} ${agent} · ${task}` : `[${agent}] ${task}`);
+
 type Phase = { phase: string; items: string[] };
 export type TodoCall = { op: "init"; list: Phase[] } | { op: "append"; phase: string; items: string[] };
 
@@ -62,7 +65,7 @@ export function buildTodo(
 		if (!(agent in AGENTS)) throw new Error(`${where}: unknown agent "${agent}"; one of ${Object.keys(AGENTS).join(", ")}`);
 		const current = list.at(-1);
 		if (!current) throw new Error(`${where}: a task needs a station above it`);
-		const item = glyphs ? `${AGENTS[agent]} ${agent} · ${task}` : `[${agent}] ${task}`;
+		const item = todoItem(agent, task, glyphs);
 		// The todo tool refuses a task that already exists anywhere in the list.
 		if (seen.has(item)) throw new Error(`${where}: task "${item}" is listed twice`);
 		seen.add(item);
