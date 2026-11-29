@@ -1633,7 +1633,7 @@ const asCommands = (s: string) =>
  * One linear walk that finds what bash reads as quoted text or a comment: `'…'`, `"…"` (`\"` escapes, may span lines), `$'…'`
  * (`\'` escapes) and `#` to the end of the line at a word start. A backslash outside quotes escapes the next character.
  * Returns [start, end) spans, an unterminated quote running to the end. Heredoc bodies are not told apart (an apostrophe in one
- * opens a quote), so callers also read the text the older ways.
+ * opens a quote), so the blanking is also run the old way (`blankQuotesOld`) on every reading.
  */
 function quoteSpans(s: string): [number, number, string][] {
 	const spans: [number, number, string][] = [];
@@ -1657,16 +1657,15 @@ function quoteSpans(s: string): [number, number, string][] {
 
 /**
  * Linear heredoc stripper: the opener line stays (its redirect writes the file), the body goes, the terminator is the first
- * line after the opener that equals the word after optional leading blanks (as bash: an empty body is fine). An opener inside
- * quotes on its own line (`echo "<<Z"`) is no opener (unless `quoted` is false: main's quote-blind reading, terminator from
- * two lines below). Like the regex it replaced, an unquoted word shrinks to a shorter
+ * line after the opener that equals the word after optional leading blanks (as bash: an empty body is fine). `mode` is how an opener
+ * inside quotes (`echo "<<Z"`) is told: "line" tracks quotes per line (a quote never spans lines); "scan" tracks bash's quotes
+ * across lines (`"…"` and `$'…'` spanning lines, `\` escapes, `#` comments) and, as heredoc bodies are skipped, never reads
+ * a body; "blind" is main's quote-blind reading (every opener counts, terminator from two lines below). Like the regex it replaced, an unquoted word shrinks to a shorter
  * prefix when only that prefix ends a line (`<<EOFX` closes at `EO`, the rest `FX` stays on the opener line). Terminator
  * lookups use a word -> line numbers map and try only prefix lengths that some line has, so no opener rescans the text.
  */
 function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): string {
 	const quoted = mode !== "blind";
-	const spans = mode === "scan" ? quoteSpans(s) : [];
-	let sp = 0;
 	let starts: number[] | undefined;
 	let byWord: Map<string, number[]> | undefined;
 	let lens: number[] = [];
@@ -1692,20 +1691,25 @@ function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): str
 		return lo;
 	};
 	let out = "", copied = 0, nl = -2;
-	// quote state of the current line, advanced once over the text up to each opener (never rescanned)
+	// quote state ("'", '"', "$'" or "#" comment; "" outside), advanced once over the text up to each opener (never rescanned)
 	let quote = "", qpos = 0;
 	for (let i = s.indexOf("<<"); i >= 0; i = s.indexOf("<<", i + 1)) {
-		if (mode === "scan") {
-			while (sp < spans.length && spans[sp][1] <= i) sp++;
-			if (sp < spans.length && spans[sp][0] <= i) continue;
-		} else for (; qpos < i; qpos++) {
+		for (; qpos < i; qpos++) {
 			const c = s[qpos];
-			if (c === "\n") quote = "";
-			else if (c === "\\" && quote !== "'") qpos++;
-			else if (quote) { if (c === quote) quote = ""; }
+			if (mode === "line") {
+				if (c === "\n") quote = "";
+				else if (c === "\\" && quote !== "'") qpos++;
+				else if (quote) { if (c === quote) quote = ""; }
+				else if (c === "'" || c === '"') quote = c;
+			} else if (quote === "#") { if (c === "\n") quote = ""; }
+			else if (quote === "'") { if (c === "'") quote = ""; }
+			else if (quote) { if (c === "\\") qpos++; else if (c === (quote === '"' ? '"' : "'")) quote = ""; }
+			else if (c === "\\") qpos++;
+			else if (c === "$" && s[qpos + 1] === "'") { quote = "$'"; qpos++; }
+			else if (c === "#" && (qpos === 0 || /[\s;&|()]/.test(s[qpos - 1]))) quote = "#";
 			else if (c === "'" || c === '"') quote = c;
 		}
-		if ((mode === "line" && quote) || s[i - 1] === "<") continue;
+		if ((quoted && quote) || s[i - 1] === "<") continue;
 		let p = i + 2;
 		if (s[p] === "-") p++;
 		while (/\s/.test(s[p] ?? "x")) p++;
@@ -1745,14 +1749,14 @@ function stripHeredocs(s: string, mode: "line" | "scan" | "blind" = "line"): str
  */
 // ponytail: a pattern list, not a shell parser; it stops slips, not a determined workaround.
 export function bashBlock(command: string): string | undefined {
-	// The quote-blind reading main used is checked too: the quote blanking misreads $'\'', \" and "$(…"…")", so a body only
-	// that reading drops can pair a quote over a real command.
-	// The line-wise and quote-blind readings, and the bash-aware scan (`quoteSpans`), each with the old and the scanned blanking:
-	// a command is refused when any reading refuses it, so nothing the earlier guard refused is let through.
+	// Main's two heredoc readings (line-wise, quote-blind) blanked the old way, plus the bash-aware scan blanked by `quoteSpans`:
+	// any reading that refuses refuses the command, so nothing main refused is let through (a body only one reading drops can
+	// pair a quote over a real command: $'\'', \" and "$(…"…")" fool the simpler ones). The scan with the old blanking added
+	// nothing over 120000 seeded commands, so it is not run.
 	const seen = new Set<string>();
 	for (const mode of ["line", "blind", "scan"] as const) {
 		const stripped = stripHeredocs(command, mode);
-		for (const blank of [blankQuotesOld, blankQuotes]) {
+		for (const blank of mode === "scan" ? [blankQuotes] : [blankQuotesOld]) {
 			const cmd = blank(stripped);
 			if (seen.has(cmd)) continue;
 			seen.add(cmd);

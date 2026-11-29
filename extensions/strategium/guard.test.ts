@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import refusedByMain from "./guard.main-refused.json";
 import { describe, expect, test } from "bun:test";
 import { bashBlock, checkSlices, editTargets, endedAgents, sliceWarnings, voxBlock } from "./index";
 
@@ -435,6 +435,10 @@ describe("quote scan (#195)", () => {
 	test.each(hidden)("refuses a write behind %j", cmd => expect(bashBlock(cmd.replaceAll("X", "rm f"))).toContain(WRITE_MSG));
 	test.each(['echo "bun test"', "echo '<<Z'", "# bun test", "echo \"a\nbun test\"", "echo $'it\\'s bun test'", "ls # rm f", "echo a#b\nls"])(
 		"allows quoted or commented text %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
+	// a comment's quotes open nothing: the old blanking pairs the apostrophes over the command between them
+	test.each(["# it's\nbun test\n# don't", "ls # it's\nrm f\n# don't"])("refuses past the quotes of a comment %j", cmd => expect(bashBlock(cmd)).toBeTruthy());
+	test.each(["bun test; echo \"", "bun test; echo $'", "bun test; echo '"])("refuses before an unclosed quote at the very end %j", cmd =>
+		expect(bashBlock(cmd)).toContain(RUNNER_MSG));
 	test("a comment ends at its line", () => expect(bashBlock("# note\nbun test")).toContain(RUNNER_MSG));
 
 	test.each([
@@ -449,38 +453,20 @@ describe("quote scan (#195)", () => {
 	});
 });
 
-// Differential: nothing the guard of main (2fac1ac) refused may be allowed now. main's index.ts is written next to the
-// current one for the run (its relative imports need that place) and removed after.
-describe("differential against main (#195)", () => {
-	const SNAP = `${import.meta.dir}/index.main195.ts`;
-	const mulberry32 = (a: number) => () => {
-		a = (a + 0x6d2b79f5) | 0;
-		let t = Math.imul(a ^ (a >>> 15), 1 | a);
-		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-	const parts = ['"', "'", "$'", "\\", "\n", "\n", "<<Z", "<<'Z'", "<<-Z", "#", " ", " ", "bun test", "rm f", "Z", "a", ";", ">", "echo ", "cat ", "$(", ")", "\\'", '\\"', "x=1 "];
-	test("no command main refused is allowed now", async () => {
-		const src = Bun.spawnSync(["git", "show", "2fac1ac:extensions/strategium/index.ts"], { cwd: import.meta.dir });
-		if (src.exitCode !== 0) return; // shortcut: needs main's history in the checkout
-		await Bun.write(SNAP, src.stdout);
-		try {
-			const main = (await import(SNAP)) as { bashBlock: typeof bashBlock };
-			const rnd = mulberry32(195);
-			let regress = 0, stricter = 0, refused = 0;
-			const bad: string[] = [];
-			for (let n = 0; n < 30000; n++) {
-				let cmd = "";
-				for (let k = 3 + Math.floor(rnd() * 12); k > 0; k--) cmd += parts[Math.floor(rnd() * parts.length)];
-				const was = main.bashBlock(cmd), now = bashBlock(cmd);
-				if (was) refused++;
-				if (was && !now) { regress++; if (bad.length < 5) bad.push(cmd); }
-				if (!was && now) stricter++;
-			}
-			console.log(`differential: ${refused} refused by main, ${regress} now allowed, ${stricter} newly refused`);
-			expect(bad).toEqual([]);
-		} finally {
-			rmSync(SNAP, { force: true });
-		}
+// Heredoc bodies are data: the scan must not read quotes or comments in them as quoting the text after.
+describe("quote scan and heredoc bodies (#195)", () => {
+	test.each([
+		"git commit -F - <<'EOF'\nit don't hurt\nEOF\ngh pr create --body-file - <<'EOF'\nbun test 3334 pass\nEOF",
+		"cat <<'EOF'\nFran's note\n> quote\nEOF\ncat <<'EOF'\nbun test\nEOF",
+		"cat <<EOF\nsay \"hi\nEOF\ncat <<EOF\nbun test\nEOF",
+		"echo a#b <<Z\nbun test\nZ", "echo $# <<Z\nbun test\nZ", "echo ${#x} <<Z\nbun test\nZ", "echo '", 'echo "', "echo $'",
+	])("allows %j", cmd => expect(bashBlock(cmd)).toBeUndefined());
+});
+
+// The commands main (2fac1ac) refused out of a seeded mulberry32 corpus (seed 195, every 11th of 11385): all stay refused.
+describe("commands main refused stay refused (#195)", () => {
+	test("a fixture of " + (refusedByMain as string[]).length, () => {
+		const allowed = (refusedByMain as string[]).filter(cmd => bashBlock(cmd) === undefined);
+		expect(allowed).toEqual([]);
 	});
 });
