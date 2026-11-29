@@ -101,7 +101,9 @@ type Run = {
 	ratings?: Record<string, Rating>; // agent id → the Captain's rating (the rate action); read through cleanRatings
 	recorded?: string[]; // vault event ids already attempted (begin, seal:<id>, pr), so a replay or restart adds no second daily line; read through cleanRecorded
 };
-type Tui = { requestRender(): void; terminal: { rows: number } };
+// omp 18.x hands the view `terminal.rows`; omp 19 replaced it with `size()`.
+type Tui = { requestRender(): void; terminal?: { rows: number }; size?(): { rows: number } };
+const rowsOf = (tui: Tui) => tui.terminal?.rows ?? tui.size!().rows;
 type Component = { render(width: number): string[]; handleInput?(data: string): void; invalidate?(): void; dispose?(): void };
 // What the extension reads from the host's session context: the real one has more.
 // `hasUI` and the optional ui calls are absent with --no-ui or in headless modes; RPC has them, but its custom() resolves at once without building the component.
@@ -111,7 +113,7 @@ type SessionCtx = {
 	ui: {
 		notify(message: string, level?: "info" | "warning" | "error"): void;
 		setStatus(key: string, value: string | undefined): void;
-		custom?(factory: (tui: Tui, theme: unknown, keybindings: unknown, done: (result?: unknown) => void) => Component, options?: { overlay?: boolean; overlayOptions?: object }): unknown;
+		custom?(factory: (tui: Tui, theme: unknown, keybindings: unknown, done: (result?: unknown) => void) => Component, options?: { overlay?: boolean; fullscreen?: boolean; mouse?: boolean; overlayOptions?: object }): unknown;
 	};
 	setInterval(fn: () => void, ms: number): unknown;
 	// The host's model APIs, used by the cockpit servo-skull; a host without them leaves the servo-skull with a reason row.
@@ -2721,7 +2723,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					cockpit.overlay = tui;
 					cockpit.close = close;
 					return {
-						render: width => ((cockpitWidth = width), cockpit.debrief ? renderDebrief(cockpit.debrief.key, cockpit.debrief.lines, width, pal, tui.terminal.rows) : renderCockpit(cockpit.view!, width, frame, pal, tui.terminal.rows, relic.on)),
+						render: width => ((cockpitWidth = width), cockpit.debrief ? renderDebrief(cockpit.debrief.key, cockpit.debrief.lines, width, pal, rowsOf(tui)) : renderCockpit(cockpit.view!, width, frame, pal, rowsOf(tui), relic.on)),
 						handleInput: data => {
 							const act = keyAction(data, !!cockpit.nav.detail);
 							if (act === "close") return close();
@@ -2745,7 +2747,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						},
 					};
 				},
-				{ overlay: true, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: false } },
+				{ overlay: true, fullscreen: true, mouse: false, overlayOptions: { anchor: "top-left", width: "100%", maxHeight: "100%", margin: 0, fullscreen: true, mouseTracking: false } },
 			),
 		).catch(() => (cockpit.close ?? closed)());
 	};
