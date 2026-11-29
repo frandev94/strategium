@@ -1,3 +1,9 @@
+## [0.2.77] - 2026-11-29
+
+### 🐛 Bug Fixes
+
+- *(cockpit)* Read the terminal height on omp 19.3
+- *(cockpit)* Open fullscreen on omp 19.3
 ## [0.2.76] - 2026-11-29
 
 ### 🐛 Bug Fixes
