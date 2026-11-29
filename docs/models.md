@@ -73,7 +73,7 @@ The plan gives every squad a cost tier, and the plugin sets each `battle-brother
 
 **Effort.** omp takes, in order, a per-call `effort`, then an explicit `:level` on the model, then the agent's `thinkingLevel`. So the tier's level beats `battle-brother`'s own `medium`, and `task.maxEffort` does not cap it (it only bounds the per-call `effort` hint). An outer suffix such as `@task:high` also wins over a suffix on the role itself.
 
-**Ladder.** A squad's first battle-brother runs on its planned tier; each later one for the same squad (its penance) runs one tier up, capped at heavy, and the `veteran` runs on heavy. Implementers (`battle-brother`, `veteran`) never use the `slow` role by default. Reviewers (`inquisitor`, `confessor`, `security-reviewer`) and the other agents keep their own models.
+**Ladder.** A squad's first battle-brother runs on its planned tier; each later one for the same squad (its penance) runs one tier up, capped at heavy, unless the Captain states another tier for it with a reason (survivors only or NON-BLOCKING findings: the squad's own tier; a mechanical one-liner: light; the debrief lists each), and the `veteran` runs on heavy. Implementers (`battle-brother`, `veteran`) never use the `slow` role by default. Reviewers (`inquisitor`, `confessor`, `security-reviewer`) and the other agents keep their own models.
 
 **Configuration.** `STRATEGIUM_TIERS` in `~/.omp/agent/.env` holds `;`-separated `tier=selector` entries. A tier you leave out keeps its default. An unknown tier name or an empty selector is ignored and listed by `strategium status`. The env is read on every spawn.
 
