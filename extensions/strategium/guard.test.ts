@@ -525,6 +525,7 @@ describe("remote access matcher (#23)", () => {
 		["sudo --user x ssh h", ["h"]], ["sudo --group g ssh h", ["h"]], ["sudo --chdir /x ssh h", ["h"]], ["timeout --signal KILL 5 ssh h", ["h"]], ["xargs --arg-file f ssh h", ["h"]], ["xargs --delimiter x ssh h", ["h"]], ["xargs --process-slot-var V ssh h", ["h"]],
 		["env --unset X ssh h", ["h"]], ["env --chdir /x ssh h", ["h"]], ["time --output f ssh h", ["h"]], ["time --output o --format %e ssh h", ["h"]], ["stdbuf --output L ssh h", ["h"]],
 		["stdbuf -o L ssh h", ["h"]], ["stdbuf -o L timeout 5 ssh h", ["h"]], ["sudo -R /srv ssh h", ["h"]], ["sudo -c cls ssh h", ["h"]], ["env -P /bin ssh h", ["h"]], ["doas -a style ssh h", ["h"]],
+		["env -a nm ssh h", ["h"]], ["env -ia nm ssh h", ["h"]], ["env -a nm bash -c 'ssh h'", ["h"]], ["xargs -J % ssh % h", ["%"]], ["env -L u ssh h", ["h"]], ["env -U u ssh h", ["h"]], ["xargs -I {} ssh {}", ["{}"]],
 	])("%j still reaches %j (#236)", (cmd, want) => expect(hosts(cmd)).toEqual(want));
 
 	test.each([
@@ -537,7 +538,7 @@ describe("remote access matcher (#23)", () => {
 		"while grep -q ansible log; do sleep 1; done", "doas grep ansible-playbook Makefile", "nice -n 5 grep -rn ssh docs", "sudo service ssh restart", "sudo apt install -y ssh curl", "xargs grep ssh README.md",
 		// a valueless wrapper option does not swallow the command (#236)
 		"xargs -0 grep -l ssh docs", "xargs -r grep ssh docs", "sudo -E grep ssh /etc/x", "time -p grep ssh x", "stdbuf -oL grep ssh log", "nice -10 grep ssh docs", "command -v ssh scp",
-		"watch -d grep ssh log", "command -V ssh", "type ssh", "which ssh", "whereis ssh", "hash ssh", "sudo -E which ssh", "sudo -E type ssh",
+		"watch -d grep ssh log", "command -V ssh", "type ssh", "which ssh", "whereis ssh", "hash ssh", "sudo -E which ssh", "sudo -E type ssh", "xargs -l grep ssh x", "xargs -i grep ssh docs",
 	])("%j stays local", cmd => expect(hosts(cmd)).toBeUndefined());
 
 	test("an unnamed host says to name it on the command line", () => {
