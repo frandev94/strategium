@@ -2628,6 +2628,42 @@ describe("the bundled alarm", () => {
 		expect(t.sent.at(-1)).toContain("as skill://strategium-github Muster says");
 	});
 
+	test("the slash command through a sibling reads the sibling's strategium SKILL.md in all three forms; with the own install it keeps skill://strategium", async () => {
+		const u = upgraded(siblings);
+		const skill = (root: string) => {
+			mkdirSync(join(root, "skills", "strategium"), { recursive: true });
+			writeFileSync(join(root, "skills", "strategium", "SKILL.md"), "---\nname: strategium\ndescription: x\n---\n");
+		};
+		skill(join(u.cache, "strategium___strategium___0.2.100"));
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium", "SKILL.md");
+		const s = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		await s.command("K-9");
+		await s.command("K-8 none");
+		await s.command("K-7 github");
+		for (const m of s.sent) expect(m).toStartWith(`Read \`${file}\` and run it for the objective`);
+		expect(s.sent.length).toBe(3);
+
+		const own = join(u.cache, "strategium___strategium___0.2.70");
+		skill(own);
+		mkdirSync(join(own, "skills", "strategium-github"), { recursive: true });
+		writeFileSync(join(own, "skills", "strategium-github", "SKILL.md"), "---\nname: strategium-github\ndescription: x\n---\n");
+		const t = setup("sess-0002", undefined, { skillRoots: u.skillRoots });
+		await t.command("K-6");
+		await t.command("K-5 github");
+		for (const m of t.sent) expect(m).toStartWith("Read skill://strategium and run it for the objective");
+		expect(t.sent.length).toBe(2);
+	});
+
+	test("the slash command through a sibling with no theatre named still shows the upgrade warning once", async () => {
+		const u = upgraded(siblings);
+		mkdirSync(join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium"), { recursive: true });
+		writeFileSync(join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium", "SKILL.md"), "---\nname: strategium\ndescription: x\n---\n");
+		const s = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		await s.command("K-9");
+		await s.command("K-8 none");
+		expect(s.notes.filter(n => n.includes("was upgraded to 0.2.100"))).toHaveLength(1);
+	});
+
 	test("a sibling older than the running install says changed to, not upgraded to", async () => {
 		const u = upgraded({ "0.2.9": { skills: true, vox: true } });
 		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
