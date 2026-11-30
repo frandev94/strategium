@@ -7111,6 +7111,134 @@ describe("cockpit", () => {
 				expect((await chron(s, ui)).match(/blocked: /g)).toHaveLength(1);
 			});
 
+			describe("provider rate limit", () => {
+				const limited = (ms?: number) => ({ message: { role: "assistant", stopReason: "error", errorStatus: 429, errorMessage: `429 {"type":"error","error":{"type":"rate_limit_error"}}${ms === undefined ? "" : ` retry-after-ms=${ms}`}` } });
+				const ok = { message: { role: "assistant", stopReason: "stop" } };
+
+				test("a 429 with a retry-after of 15 min or more blocks the row at once, minutes rounded up, and rings attention once", async () => {
+					const { s, ui, c } = await blockedChild();
+					c.fire("message_end", limited(7_374_000));
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "provider rate limit (429): retry in 123 min" });
+					await peek(s, ui);
+					await peek(s, ui);
+					expect(alarmLines()).toEqual(["attention|K-1: SQUAD a is blocked: provider rate limit (429): retry in 123 min"]);
+				});
+
+				test("a short or unparseable 429 does not block", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(14 * MIN));
+					expect(readLive(s).blocked).toBeUndefined();
+					c.fire("message_end", limited());
+					expect(readLive(s).blocked).toBeUndefined();
+				});
+
+				test("the next normal reply clears it", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(20 * MIN));
+					expect(readLive(s).blocked).toBe(true);
+					c.fire("message_end", ok);
+					const row = readLive(s);
+					expect(row.blocked).toBeUndefined();
+					expect(row.line).toBeUndefined();
+				});
+
+				test("exactly 15 min blocks; a minute fraction rounds up", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(15 * MIN));
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "provider rate limit (429): retry in 15 min" });
+					c.fire("message_end", limited(20 * MIN + 1));
+					expect(readLive(s).line).toBe("provider rate limit (429): retry in 21 min");
+				});
+
+				test("errorStatus 429 alone blocks, without rate_limit in the message", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", { message: { role: "assistant", stopReason: "error", errorStatus: 429, errorMessage: `overloaded retry-after-ms=${20 * MIN}` } });
+					expect(readLive(s).blocked).toBe(true);
+				});
+
+				test("two consecutive long 429s ring attention once", async () => {
+					const { s, ui, c } = await blockedChild();
+					c.fire("message_end", limited(20 * MIN));
+					await peek(s, ui);
+					c.fire("message_end", limited(20 * MIN));
+					await peek(s, ui);
+					expect(alarmLines()).toHaveLength(1);
+				});
+
+				test("a 429 after a signal block leaves the agent's block, which a normal reply keeps", async () => {
+					const { s, c } = await blockedChild();
+					await c.call({ action: "signal", blocked: true, line: "need the API shape" });
+					c.fire("message_end", limited(20 * MIN));
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "need the API shape" });
+					c.fire("message_end", ok);
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "need the API shape" });
+				});
+
+				test("a progress line set with signal comes back when the 429 clears", async () => {
+					const { s, c } = await blockedChild();
+					await c.call({ action: "signal", line: "writing tests" });
+					c.fire("message_end", limited(20 * MIN));
+					expect(readLive(s).line).toMatch(/provider rate limit/);
+					c.fire("message_end", ok);
+					const row = readLive(s);
+					expect(row.line).toBe("writing tests");
+					expect(row.blocked).toBeUndefined();
+				});
+
+				test("a block the agent set with signal is not cleared by a normal reply", async () => {
+					const { s, c } = await blockedChild();
+					await c.call({ action: "signal", blocked: true, line: "need the API shape" });
+					c.fire("message_end", ok);
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "need the API shape" });
+				});
+
+				test("a non-rate-limit error with a long retry-after does not block", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", { message: { role: "assistant", stopReason: "error", errorStatus: 529, errorMessage: "overloaded retry-after-ms=1200000" } });
+					expect(readLive(s).blocked).toBeUndefined();
+				});
+
+				test("a later short 429 does not clear the rate-limit block", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(20 * MIN));
+					c.fire("message_end", limited(5 * MIN));
+					expect(readLive(s).blocked).toBe(true);
+					c.fire("message_end", limited());
+					expect(readLive(s).blocked).toBe(true);
+					c.fire("message_end", ok);
+					expect(readLive(s).blocked).toBeUndefined();
+				});
+
+				test("a signal block set after a 429 is kept by the next good reply", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(20 * MIN));
+					await c.call({ action: "signal", blocked: true, line: "need X" });
+					c.fire("message_end", ok);
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "need X" });
+				});
+
+				test("a later 429 during the block refreshes the minutes and still restores the saved line", async () => {
+					const { s, c } = await blockedChild();
+					await c.call({ action: "signal", line: "writing tests" });
+					c.fire("message_end", limited(40 * MIN));
+					c.fire("message_end", limited(25 * MIN));
+					expect(readLive(s).line).toBe("provider rate limit (429): retry in 25 min");
+					c.fire("message_end", limited(5 * MIN));
+					expect(readLive(s).line).toBe("provider rate limit (429): retry in 5 min");
+					c.fire("message_end", ok);
+					expect(readLive(s).line).toBe("writing tests");
+				});
+
+				test("a rate-limited row idle past the stall threshold is not stalled", async () => {
+					const { s, ui, c } = await blockedChild();
+					c.fire("message_end", limited(2 * 60 * MIN));
+					at(6 * MIN);
+					const t = top(await peek(s, ui));
+					expect(t).toContain("blocked · ");
+					expect(t).not.toContain("stalled");
+				});
+			});
+
 			test("a blocked row with a tool call in flight is not stalled", async () => {
 				const { s, ui, c } = await blockedChild();
 				await c.call({ action: "signal", blocked: true, line: "need the API shape" });
