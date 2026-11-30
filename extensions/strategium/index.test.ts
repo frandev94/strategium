@@ -2519,6 +2519,100 @@ describe("the bundled alarm", () => {
 		expect(alarm.calls[0].env.BUN_BE_BUN).toBe("1");
 	});
 
+	// A plugin cache after an upgrade from another session: the own install is gone, siblings are left.
+	const upgraded = (siblings: Record<string, { skills?: boolean; vox?: boolean }>) => {
+		const cache = mkdtempSync(join(tmpdir(), "st-cache-"));
+		dirs.push(cache);
+		for (const [ver, has] of Object.entries(siblings)) {
+			const root = join(cache, `strategium___strategium___${ver}`);
+			mkdirSync(root, { recursive: true });
+			if (has.skills) {
+				mkdirSync(join(root, "skills", "strategium-github"), { recursive: true });
+				writeFileSync(join(root, "skills", "strategium-github", "SKILL.md"), "---\nname: strategium-github\ndescription: x\n---\n");
+			}
+			if (has.vox) {
+				mkdirSync(join(root, "alarm"), { recursive: true });
+				writeFileSync(join(root, "alarm", "vox.ts"), "");
+			}
+		}
+		mkdirSync(join(cache, "strategium___strategium___notasemver"), { recursive: true });
+		return { cache, skillRoots: { plugin: join(cache, "strategium___strategium___0.2.70", "skills"), user: [] as string[] } };
+	};
+	const up = "WARN Strategium was upgraded to 0.2.100 in another session: restart omp to load its code";
+	const siblings = { "0.2.9": { skills: true, vox: true }, "0.2.83": { skills: true, vox: true }, "0.2.100": { skills: true, vox: true }, "0.3.0": {} };
+
+	test("own plugin dir gone: begin with the github theatre uses the newest sibling and warns once", async () => {
+		const u = upgraded(siblings);
+		const { call, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const begun = await call({ action: "begin", key: "K-1", theatre: "github" });
+		expect(begun).toContain("THEATRE github");
+		expect(begun).toContain(up);
+		await call({ action: "end" });
+		expect(await call({ action: "begin", key: "K-2", theatre: "github" })).not.toContain("upgraded");
+		await call({ action: "attention", message: "x" });
+		expect(notes.join("\n")).not.toContain("upgraded");
+	});
+
+	test("begin through a sibling names the sibling's SKILL.md, as skill:// still points at the removed install", async () => {
+		const u = upgraded(siblings);
+		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
+		const lines = (await call({ action: "begin", key: "K-1", theatre: "github" })).split("\n");
+		expect(lines.indexOf(`READ ${file} (skill:// still points at the removed install)`)).toBe(lines.indexOf(up) + 1);
+	});
+
+	test("own install present: it wins over a newer sibling, no warning, own vox.ts", async () => {
+		const u = upgraded(siblings);
+		const own = join(u.cache, "strategium___strategium___0.2.70");
+		mkdirSync(join(own, "skills", "strategium-github"), { recursive: true });
+		writeFileSync(join(own, "skills", "strategium-github", "SKILL.md"), "---\nname: strategium-github\ndescription: x\n---\n");
+		mkdirSync(join(own, "alarm"), { recursive: true });
+		writeFileSync(join(own, "alarm", "vox.ts"), "");
+		const { call, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const begun = await call({ action: "begin", key: "K-1", theatre: "github" });
+		await call({ action: "attention", message: "x" });
+		expect(begun).toContain("THEATRE github");
+		expect(begun).not.toContain("upgraded");
+		expect(notes.join("\n")).not.toContain("upgraded");
+		expect(alarm.calls[0].cmd[1]).toBe(join(own, "alarm", "vox.ts"));
+	});
+
+	test("a healthy plugin root is not replaced by a sibling of its parent dir", async () => {
+		const u = upgraded(siblings);
+		const healthy = join(u.cache, "x", "plugin");
+		mkdirSync(healthy, { recursive: true });
+		const { call } = setup("sess-0001", undefined, { skillRoots: { plugin: healthy, user: [] } });
+		expect(await call({ action: "begin", key: "K-1", theatre: "github" })).toStartWith("ERROR unknown theatre github: no ");
+	});
+
+	test("the slash command through a sibling warns once and names the sibling's SKILL.md in its message", async () => {
+		const u = upgraded(siblings);
+		const { command, sent, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
+		await command("K-9 github");
+		expect(notes.filter(n => n.includes(up)).length).toBe(1);
+		expect(sent[0]).toContain(`with theatre ${file}`);
+		expect(sent[0]).not.toContain("skill://strategium-github");
+	});
+
+	test("own plugin dir gone: the alarm runs the newest sibling's vox.ts and tells once", async () => {
+		const u = upgraded(siblings);
+		const { call, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		await call({ action: "attention", message: "one" });
+		await call({ action: "attention", message: "two" });
+		const vox = join(u.cache, "strategium___strategium___0.2.100", "alarm", "vox.ts");
+		expect(alarm.calls.map(c => c.cmd)).toEqual([[process.execPath, vox], [process.execPath, vox]]);
+		expect(notes.filter(n => n.includes(up)).length).toBe(1);
+	});
+
+	test("own plugin dir gone and no usable sibling: the theatre error and the vox path stay as they were", async () => {
+		const u = upgraded({ "0.3.0": {} });
+		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		expect(await call({ action: "begin", key: "K-1", theatre: "github" })).toStartWith("ERROR unknown theatre github: no ");
+		await call({ action: "attention", message: "x" });
+		expect(alarm.calls.map(c => c.cmd[1])).toEqual([join(u.cache, "strategium___strategium___0.2.70", "alarm", "vox.ts")]);
+	});
+
 	test("a rejecting exited or a throwing notify never escapes as an unhandled rejection", async () => {
 		const seen: unknown[] = [];
 		const on = (e: unknown) => seen.push(e);
