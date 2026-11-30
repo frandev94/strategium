@@ -1317,7 +1317,7 @@ describe("the Captain's limits", () => {
 	type Verdict = { block?: true; reason?: string } | undefined;
 	const toolCall = (s: Host, toolName: string, input: unknown) => s.handlers.tool_call[0]({ toolName, input }, s.ctx) as Verdict;
 	const spawn = (s: Host, agent?: string) => s.handlers.before_subagent_spawn[0]({ agent }, s.ctx) as Verdict;
-	const brothers = (n: number) => ({ tasks: Array.from({ length: n }, (_, i) => ({ agent: "battle-brother", isolated: true, task: `build squad S${i + 1}` })) });
+	const brothers = (n: number) => ({ tasks: Array.from({ length: n }, (_, i) => ({ agent: "battle-brother", name: `S${i + 1}`, isolated: true, task: `build squad S${i + 1}` })) });
 	const disjoint = [
 		{ id: "S1", parallel: true, files: ["a.ts"] },
 		{ id: "S2", parallel: true, files: ["b.ts"] },
@@ -3055,7 +3055,7 @@ describe("tools, begin and end", () => {
 			{ id: "S1", parallel: true, files: ["a.ts"] },
 			{ id: "S2", parallel: true, files: ["b.ts"] },
 		];
-		const brothers = (n: number) => ({ tasks: Array.from({ length: n }, (_, i) => ({ agent: "battle-brother", task: `build squad S${i + 1}` })) });
+		const brothers = (n: number) => ({ tasks: Array.from({ length: n }, (_, i) => ({ agent: "battle-brother", name: `S${i + 1}`, task: `build squad S${i + 1}` })) });
 
 		test("keeps hidden, repo, squads and launched", async () => {
 			const s = setup();
@@ -3200,7 +3200,7 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 		{ id: "S1", parallel: true, files: ["a.ts"] },
 		{ id: "S2", parallel: true, files: ["b.ts"] },
 	];
-	const brothers = (n: number) => ({ tasks: Array.from({ length: n }, (_, i) => ({ agent: "battle-brother", task: `build squad S${i + 1}` })) });
+	const brothers = (n: number) => ({ tasks: Array.from({ length: n }, (_, i) => ({ agent: "battle-brother", name: `S${i + 1}`, task: `build squad S${i + 1}` })) });
 	async function run(slices?: unknown[]) {
 		const s = setup();
 		await s.call({ action: "begin", key: "K-1" });
@@ -3226,8 +3226,8 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 		const none = await run();
 		expect(none.tool("task", { agent: "battle-brother", task: "x" })?.reason).toContain("declare the plan's squads first");
 		const two = await run(disjoint);
-		expect(two.tool("task", { agent: "battle-brother", task: "x" })?.reason).toContain("name the squad this battle-brother builds");
-		expect(two.tool("task", { agent: "battle-brother", task: "build squad S1" })?.reason).toContain("launch every parallel squad (S1, S2)");
+		expect(two.tool("task", { agent: "battle-brother", name: "X", task: "x" })?.reason).toContain("name the squad this battle-brother builds");
+		expect(two.tool("task", { agent: "battle-brother", name: "S1", task: "build squad S1" })?.reason).toContain("launch every parallel squad (S1, S2)");
 		expect(two.tool("task", { agent: "scout", task: "x" })).toBeUndefined();
 	});
 
@@ -3240,7 +3240,7 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 	});
 
 	describe("the wave names its squads (#254)", () => {
-		const build = (...ids: string[]) => ({ tasks: ids.map(id => ({ agent: "battle-brother", task: `build squad ${id}` })) });
+		const build = (...ids: string[]) => ({ tasks: ids.map(id => ({ agent: "battle-brother", name: id, task: `build squad ${id}` })) });
 
 		test("two items both building S1 do not cover S2: refused naming S2, launched stays unset", async () => {
 			const { tool } = await run(disjoint);
@@ -3256,14 +3256,45 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 
 		test("an item that matches no squad is refused while two parallel squads are unspawned", async () => {
 			const { tool } = await run(disjoint);
-			expect(tool("task", { tasks: [...build("S1", "S2").tasks, { agent: "battle-brother", task: "x" }] })?.reason).toContain(
+			expect(tool("task", { tasks: [...build("S1", "S2").tasks, { agent: "battle-brother", name: "X", task: "x" }] })?.reason).toContain(
 				'name the squad this battle-brother builds (item name or "build squad <id>" in its task).',
 			);
 		});
 
-		test("a single non-parallel squad is unaffected by an unnamed builder", async () => {
+		test("a single non-parallel squad is unaffected by a named builder", async () => {
 			const { tool } = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
-			expect(tool("task", { tasks: [{ agent: "battle-brother" }] })).toBeUndefined();
+			expect(tool("task", { tasks: [{ agent: "battle-brother", name: "S1" }] })).toBeUndefined();
+		});
+
+		describe("an unnamed builder while squads are declared (#262)", () => {
+			const NAME_REASON = "give this battle-brother a name (the squad id) so its spawn is counted.";
+
+			test("an unnamed battle-brother or veteran is refused; a blank name counts as unnamed", async () => {
+				const { tool } = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
+				expect(tool("task", { tasks: [{ agent: "battle-brother", task: "build squad S1" }] })?.reason).toContain(NAME_REASON);
+				expect(tool("task", { tasks: [{ agent: "veteran", task: "build squad S1" }] })?.reason).toContain(NAME_REASON);
+				expect(tool("task", { tasks: [{ agent: "battle-brother", name: "  ", task: "build squad S1" }] })?.reason).toContain(NAME_REASON);
+			});
+
+			test("an unnamed item in a wave gets this message, not the wave one", async () => {
+				const { tool } = await run(disjoint);
+				expect(tool("task", { tasks: [...build("S1", "S2").tasks, { agent: "battle-brother", task: "x" }] })?.reason).toContain(NAME_REASON);
+			});
+
+			test("the same item named S1 passes and its spawn counts for S1 at the planned tier", async () => {
+				const { s, tool } = await run([{ id: "S1", parallel: false, files: ["a.ts"], tier: "heavy" }]);
+				expect(tool("task", { tasks: [{ agent: "battle-brother", name: "S1", task: "build squad S1" }] })).toBeUndefined();
+				const v = s.handlers.before_subagent_spawn[0]({ agent: "battle-brother", spawnKey: "S1" }, s.ctx) as { model?: string } | undefined;
+				expect(v?.model).toBe("@task:high");
+				expect(JSON.parse(readFileSync(join(s.dir, "runs", "sess-0001.json"), "utf8")).builds).toEqual({ S1: 1 });
+			});
+
+			test("no squads declared: an unnamed veteran is not refused by this rule; a non-builder is never refused", async () => {
+				const none = await run();
+				expect(none.tool("task", { tasks: [{ agent: "veteran", task: "x" }] })).toBeUndefined();
+				const declared = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
+				expect(declared.tool("task", { tasks: [{ agent: "scout", task: "x" }] })).toBeUndefined();
+			});
 		});
 	});
 
@@ -3312,7 +3343,7 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 			const r = await run(disjoint);
 			launchWave(r);
 			await r.s.call({ action: "slices", slices: [{ id: "constructor", parallel: true, files: ["c.ts"] }, { id: "toString", parallel: true, files: ["d.ts"] }] });
-			expect(r.tool("task", { tasks: [{ agent: "battle-brother", task: "build squad constructor" }] })?.reason).toContain("launch every parallel squad (constructor, toString) in one task call");
+			expect(r.tool("task", { tasks: [{ agent: "battle-brother", name: "constructor", task: "build squad constructor" }] })?.reason).toContain("launch every parallel squad (constructor, toString) in one task call");
 		});
 
 		test("a new never-spawned parallel pair still needs one call", async () => {
