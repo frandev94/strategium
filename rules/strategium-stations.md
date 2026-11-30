@@ -11,6 +11,7 @@ These rules apply while a Strategium run is open.
 
 - Never drop a missing extra skill from a brief silently. A missing theatre Extra skill blocks the kind of work it covers: tell the user, point to `/skill:strategium-setup`, and do not start that work without it.
 - Plan alone never opens the Orders `ask`. Without ticketing it cannot be unchecked (an approved omp plan already is seal Plan); it shows only inside an ask that opens for another field.
+- Apply seals are never a field of the ask: one per environment the objective changes on a remote machine, recorded as `apply: <env> = <hosts|inventory path>` and appended to Extraction before `[seal] MR`.
 - Commit is never a field of the ask: it follows the commit setting. With the setting off the user can still ask for it in words before Skirmish; the Captain records it in the muster file and appends `[seal] Commit` with `todo.ts --append`.
 
 ## Auspex
@@ -38,6 +39,7 @@ These rules apply while a Strategium run is open.
 
 ## Extraction
 
+- An environment is touched only after its own seal Apply's OK (one `strategium` `apply` grant per environment, never reused for another); before the seal the squads and agents use throwaway targets only. Apply seals come before seal MR.
 - Push only after seal MR's OK, and push once (the Review & merge loop pushes its fix commits with a plain `git push`, with no new MR seal).
 
 ## Returns

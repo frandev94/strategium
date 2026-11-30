@@ -821,6 +821,15 @@ describe("seal chain and seal panel", () => {
 		expect(t).toContain("SEAL DEMO (2) · awaits you");
 	});
 
+	test("two Apply seals (one per environment) stay whole in the chain, the title and the panel", () => {
+		const p = phases(["[seal] Apply staging", "completed"], ["[seal] Apply prod", "in_progress"], ["[seal] MR", "pending"]);
+		const t = text({ phases: p });
+		expect(t).toContain("SEALS ✠ Apply staging → ○ Apply prod → ○ MR");
+		expect(t).toContain("seal Apply prod awaits you");
+		expect(t).toContain("SEAL APPLY PROD · awaits you");
+		expect(text({ phases: p }, 50)).toContain("○ Apply prod");
+	});
+
 	test("the panel is one gold box as wide as the box grid, between the station row and the boxes", () => {
 		const raw = draw({ phases: waiting() });
 		const out = raw.map(plain);
