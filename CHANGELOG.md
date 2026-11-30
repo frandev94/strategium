@@ -1,3 +1,8 @@
+## [0.2.90] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Read the script of env -S and watch in the remote rule
 ## [0.2.89] - 2026-11-30
 
 ### 🐛 Bug Fixes
