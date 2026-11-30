@@ -1,3 +1,14 @@
+## [0.2.82] - 2026-11-30
+
+### 🚀 Features
+
+- *(guard)* Refuse remote access during a run
+
+### 🐛 Bug Fixes
+
+- *(tui-shot)* Debrief-screen waits for the final screen
+- *(tui-shot)* Name omp's footer as the source; show the stream tail on a timeout
+- *(guard)* No remote refusal for ordinary words after a wrapper
 ## [0.2.81] - 2026-11-29
 
 ### 🚀 Features
