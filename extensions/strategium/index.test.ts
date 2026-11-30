@@ -2595,6 +2595,63 @@ describe("the bundled alarm", () => {
 		expect(sent[0]).not.toContain("skill://strategium-github");
 	});
 
+	test("begin through a sibling backticks the sibling's SKILL.md on the THEATRE line, not skill://", async () => {
+		const u = upgraded(siblings);
+		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
+		const begun = await call({ action: "begin", key: "K-1", theatre: "github" });
+		expect(begun).toContain(`THEATRE github \`${file}\``);
+		expect(begun).not.toContain("THEATRE github skill://");
+	});
+
+	test("the new-shift prompt through a sibling backticks the sibling's SKILL.md; with the own install it keeps skill://", async () => {
+		const u = upgraded(siblings);
+		const s = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		setSystemTime(new Date(2026, 10, 15, 23, 30, 0));
+		await s.call({ action: "begin", key: "K-1", booked: 120, theatre: "github" });
+		setSystemTime(new Date(2026, 10, 16, 9, 0, 0));
+		await s.handlers.session_start[0]({}, s.ctx);
+		await s.sub("resume");
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
+		expect(s.sent.at(-1)).toContain(`as \`${file}\` Muster says`);
+		expect(s.sent.at(-1)).not.toContain("skill://");
+
+		const own = join(u.cache, "strategium___strategium___0.2.70");
+		mkdirSync(join(own, "skills", "strategium-github"), { recursive: true });
+		writeFileSync(join(own, "skills", "strategium-github", "SKILL.md"), "---\nname: strategium-github\ndescription: x\n---\n");
+		const t = setup("sess-0002", undefined, { skillRoots: u.skillRoots });
+		setSystemTime(new Date(2026, 10, 15, 23, 30, 0));
+		await t.call({ action: "begin", key: "K-2", booked: 120, theatre: "github" });
+		setSystemTime(new Date(2026, 10, 16, 9, 0, 0));
+		await t.handlers.session_start[0]({}, t.ctx);
+		await t.sub("resume");
+		expect(t.sent.at(-1)).toContain("as skill://strategium-github Muster says");
+	});
+
+	test("a sibling older than the running install says changed to, not upgraded to", async () => {
+		const u = upgraded({ "0.2.9": { skills: true, vox: true } });
+		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const begun = await call({ action: "begin", key: "K-1", theatre: "github" });
+		expect(begun).toContain("WARN Strategium was changed to 0.2.9 in another session: restart omp to load its code");
+		expect(begun).not.toContain("upgraded");
+	});
+
+	test("status through a sibling names the sibling's SKILL.md in backticks, not skill://", async () => {
+		const u = upgraded(siblings);
+		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
+		await call({ action: "begin", key: "K-1", theatre: "github" });
+		const status = await call({ action: "status" });
+		expect(status).toContain(`skill=\`${file}\``);
+		expect(status).not.toContain("skill=skill://");
+	});
+
+	test("an own install dir without a version with an older sibling still says upgraded to", async () => {
+		const u = upgraded({ "0.2.9": { skills: true, vox: true } });
+		const { call } = setup("sess-0001", undefined, { skillRoots: { plugin: join(u.cache, "strategium-dev", "skills"), user: [] } });
+		expect(await call({ action: "begin", key: "K-1", theatre: "github" })).toContain("WARN Strategium was upgraded to 0.2.9 in another session");
+	});
+
 	test("own plugin dir gone: the alarm runs the newest sibling's vox.ts and tells once", async () => {
 		const u = upgraded(siblings);
 		const { call, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
