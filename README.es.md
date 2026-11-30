@@ -407,7 +407,7 @@ bun run check                     # TypeScript estricto sobre la extensión
 bun test                          # temporizador, reservas entre procesos, la extensión con un host falso, WAV de la alarma
 ```
 
-En las pull requests que tocan `extensions/`, `tools/tui-shot/`, `skills/strategium/todo.ts` y `alarm/` (ambos importados por el cockpit), `package.json`/`bun.lock` (el pin de omp) o el propio workflow, `.github/workflows/tui-shot.yml` ejecuta además en Windows los replays de tui-shot con el omp real (`bun tools/tui-shot/shot.ts --all --no-png`), en dos patas: omp del devDependency fijado y omp 19.3.0 (instalado en una carpeta temporal), cada una en tres shards equilibrados por tiempo (`--shard=I/3`) para que cada job quede bajo 5 minutos.
+En las pull requests que tocan `extensions/`, `tools/tui-shot/`, `skills/strategium/todo.ts` y `alarm/` (ambos importados por el cockpit), `package.json`/`bun.lock` (el pin de omp) o el propio workflow, `.github/workflows/tui-shot.yml` ejecuta además en Windows los replays de tui-shot con el omp real (`bun tools/tui-shot/shot.ts --all --no-png`), en dos patas: omp del devDependency fijado y omp 18.22.0 (instalado en una carpeta temporal), cada una en tres shards equilibrados por tiempo (`--shard=I/3`) para que cada job quede bajo 5 minutos.
 
 ```
 extensions/strategium/            la extensión (tool, comando, temporizador, bloqueo de edición)
