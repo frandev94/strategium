@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
+import { strategiumNoticeVisible, allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
 
 const cancelled = (rows: string[]) => askRows(rows).some(r => r.toLowerCase().includes("cancel"));
 test("askRows: the startup tip's 'cancels' above the ask is ignored", () => {
@@ -17,6 +17,12 @@ test("askRows: no marker scans every row", () => {
 	expect(askRows(["a", "b cancelled"])).toEqual(["a", "b cancelled"]);
 	expect(cancelled(["Tip: ⎋ cancels", "nothing"])).toBe(true);
 });
+test("strategiumNoticeVisible: needs its own row, not ponytail's", () => {
+	expect(strategiumNoticeVisible(["Strategium loaded with theatre none.", "Ponytail loaded: full"])).toBe(true);
+	expect(strategiumNoticeVisible(["Ponytail loaded: full"])).toBe(false);
+	expect(strategiumNoticeVisible(["Strategium loaded: x Ponytail loaded: full"])).toBe(false);
+});
+
 test("dialogShowsPick: omp 18 (both options) and 19 (counter) pass, a screen without Yes fails", () => {
 	expect(dialogShowsPick(["REPLAY: pick one", "◉ Yes", "○ No"])).toBe(true);
 	expect(dialogShowsPick(["REPLAY: pick one", "❯ ‹ Yes ›  1/2"])).toBe(true);
@@ -163,10 +169,10 @@ test("unifiedDiff: header, hunk range and 3 lines of context", () => {
 });
 
 test("table rows pad to 24/6/5/6, add secs and tick columns, and --all ignores OPEN rows", () => {
-	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null, 12.34, 3.2], ["ponytail-notice", "R16", "OPEN", "SKIP", "ponytail plugin not found", 0, null]];
+	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null, 12.34, 3.2], ["ponytail-notice", "R16", "KNOWN", "SKIP", "ponytail plugin not found", 0, null]];
 	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result |   secs |   tick | first failing check");
 	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   |   12.3 |    3.2 | ");
-	expect(tableRow(rows[1])).toBe("ponytail-notice          | R16    | OPEN  | SKIP   |    0.0 |      - | ponytail plugin not found");
+	expect(tableRow(rows[1])).toBe("ponytail-notice          | R16    | KNOWN | SKIP   |    0.0 |      - | ponytail plugin not found");
 	expect(totalLine(rows)).toBe("total 12.3s over 2 scenarios");
 	expect(allExit(rows)).toBe(0);
 	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit", 1, 1]])).toBe(1);

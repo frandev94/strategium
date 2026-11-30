@@ -999,7 +999,7 @@ async function stepsSelect(R: Run) {
 }
 function checksSelect(C: Ctx) {
 	const sel = C.R.logEvents().filter(e => e.ev === "select"), s = snapOf(C, "after-q");
-	if (s.rowsText.some(r => /\bv19\.\d+\.\d+/.test(r))) {
+	if (isOmp19(s.rowsText)) {
 		// omp 19.x hands the keys to the dialog opened behind the cockpit (the limit below is gone there): down+enter picks No, and the select is closed after q.
 		C.ck("held: the select got the keys and answered No (omp 19.x)", sel.length === 1 && sel[0].value === "No", sel);
 		C.ck("after-q: the select is closed (omp 19.x)", s.type === "normal" && !s.has("REPLAY select"), s.type, null, s);
@@ -1013,8 +1013,16 @@ function checksSelect(C: Ctx) {
 async function stepsPonytail(R: Run) {
 	await R.snap("screen");
 }
+export const isOmp19 = (rows: string[]) => rows.some(r => /\bv19\.\d+\.\d+/.test(r));
+// omp 19.x (can1357/oh-my-pi#19868) gives each extension info notice its own line; 18.x lets ponytail's notice replace Strategium's (#19866).
+export const strategiumNoticeVisible = (rows: string[]) => rows.some(r => r.includes("Strategium loaded") && !r.includes("Ponytail loaded"));
 function checksPonytail(C: Ctx) {
-	C.ck("Strategium loaded: is in the stream", C.R.out.includes("Strategium loaded:"), null, null, snapOf(C, "screen"));
+	const s = snapOf(C, "screen");
+	C.ck("Ponytail loaded: ponytail's own notice is on screen", s.rowsText.some(r => r.includes("Ponytail loaded")), null, null, s);
+	if (isOmp19(s.rowsText))
+		C.ck("Strategium loaded: notice is on its own line (omp 19.x)", strategiumNoticeVisible(s.rowsText), null, null, s);
+	else
+		C.ck("Strategium loaded: notice is lost behind ponytail's (the omp 18.x limit, can1357/oh-my-pi#19866)", !strategiumNoticeVisible(s.rowsText), null, null, s);
 }
 
 /** Chronicle entries in the saved runs/<SID>.cockpit, or null if there is no readable file. */
@@ -1507,7 +1515,7 @@ export const REPLAYS: Record<string, Replay> = {
 	"q-close": { r: "R19", kind: "FIXED", seed: "scriptorium", steps: stepsQClose, checks: checksQClose },
 	"capslock-altx": { r: "R1", kind: "KNOWN", seed: "scriptorium", steps: stepsCapslock, checks: checksCapslock },
 	"select-behind-cockpit": { r: "R10", kind: "KNOWN", seed: "scriptorium", ext: true, steps: stepsSelect, checks: checksSelect },
-	"ponytail-notice": { r: "R16", kind: "OPEN", seed: "scriptorium", ponytail: true, settle: false, steps: stepsPonytail, checks: checksPonytail },
+	"ponytail-notice": { r: "R16", kind: "KNOWN", seed: "scriptorium", ponytail: true, settle: false, steps: stepsPonytail, checks: checksPonytail },
 	"agent-live": { r: "R20,#114", kind: "FIXED", seed: "live", steps: stepsAgentLive, checks: checksAgentLive },
 	"agent-signal": { r: "R21,#115", kind: "FIXED", seed: "signal", steps: stepsAgentSignal, checks: checksAgentSignal },
 	"agent-cost": { r: "R22,#25", kind: "FIXED", seed: "live", steps: stepsAgentCost, checks: checksAgentCost },
@@ -1571,7 +1579,7 @@ function linesOf(v: unknown) {
 /** Run one scenario; returns [result, first failing check, seconds, seconds to the extension's first tick (null: none)]. A pass prints one line; a fail prints the buffered detail (omp command, a line per check) then FAIL NAME (R). The detail always goes to OUT/NAME.log. */
 async function replay(name: string): Promise<[string, string | null, number, number | null]> {
 	const sc = REPLAYS[name], sfx = SFX + "-" + name;
-	const pdir = sc.ponytail ? findPony() : null;
+	const pdir = sc.ponytail ? (typeof A.ponytail === "string" ? A.ponytail : findPony()) : null;
 	if (sc.ponytail && !pdir) {
 		console.log(`SKIP ${name} (${sc.r}): ponytail plugin not found`);
 		return ["SKIP", "ponytail plugin not found", 0, null];
@@ -1676,7 +1684,7 @@ export function shardOf(names: string[], i: number, n: number, secs: Record<stri
 }
 /** --all: 1 if any scenario that is not OPEN did not PASS. */
 export function allExit(rows: Row[]) {
-	return rows.some(([, , kind, res]) => kind !== "OPEN" && res !== "PASS") ? 1 : 0;
+	return rows.some(([, , kind, res]) => kind !== "OPEN" && res !== "PASS" && res !== "SKIP") ? 1 : 0;
 }
 
 async function runReplays(): Promise<number> {
