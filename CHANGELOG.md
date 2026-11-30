@@ -1,3 +1,12 @@
+## [0.2.87] - 2026-11-30
+
+### 🚀 Features
+
+- *(guard)* Apply refuses until its Apply seal is granted
+
+### 🐛 Bug Fixes
+
+- *(guard)* Document apply's env and seal check everywhere; refuse an env with spaces
 ## [0.2.86] - 2026-11-30
 
 ### 🐛 Bug Fixes
