@@ -229,23 +229,27 @@ function frontmatter(text: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>` (it needs a description, as omp requires for user skills); `none` has no skill. Either prefix may be spelled out. */
-function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?: string; error?: string } {
+/** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>`, then (deprecated, with a warning) a user's old `strategium-<name>`; a user skill needs a description, as omp requires. `none` has no skill. Either prefix may be spelled out. */
+function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?: string; error?: string; warn?: string } {
 	const name = raw.replace(/^(?:strategium|theatre)-/, "");
 	// The name becomes a path: only a lower-case slug gets that far.
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return { name, error: `ERROR bad theatre name ${JSON.stringify(raw)}: letters, digits and - only` };
 	if (name === "none") return { name };
-	const tries: [string, string][] = [[`strategium-${name}`, roots.plugin], ...roots.user.map((r): [string, string] => [`theatre-${name}`, r])];
-	for (const [skill, root] of tries) {
+	const tries: [string, string][] = [
+		[`strategium-${name}`, roots.plugin],
+		...[`theatre-${name}`, `strategium-${name}`].flatMap(skill => roots.user.map((r): [string, string] => [skill, r])),
+	];
+	for (const [i, [skill, root]] of tries.entries()) {
 		const file = path.join(root, skill, "SKILL.md");
 		const text = readSkill(file);
 		if (text === undefined) continue;
-		if (!skill.startsWith("theatre-")) return { name, skill };
+		if (i === 0) return { name, skill };
 		const front = frontmatter(text);
 		if (typeof front?.description !== "string" || !front.description.trim()) continue;
 		const declared = typeof front.name === "string" && front.name.trim() ? front.name.trim() : skill;
 		if (declared !== skill) return { name, error: `ERROR theatre ${name}: ${file} declares name ${JSON.stringify(declared)}, not ${skill}: omp loads skills by that name` };
-		return { name, skill };
+		if (skill.startsWith("theatre-")) return { name, skill };
+		return { name, skill, warn: `WARN theatre ${name} uses the deprecated folder ${path.join(root, skill)}: rename it to theatre-${name} and its name: field to theatre-${name}` };
 	}
 	return { name, error: `ERROR unknown theatre ${name}: no ${tries.map(([skill, root]) => path.join(root, skill, "SKILL.md")).join(", no ")}` };
 }
@@ -3165,7 +3169,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						if (bad) return text(bad);
 						const t = resolveTheatre(params.theatre ?? "none", roots);
 						if (t.error) return text(t.error);
-						return text(await beginRun(sid, params.key, t.name, params.booked, params.spent, params.takeover, params.archmagos, ctx, undefined, cleanVia(params.via), params.vox_silence));
+						const begun = await beginRun(sid, params.key, t.name, params.booked, params.spent, params.takeover, params.archmagos, ctx, undefined, cleanVia(params.via), params.vox_silence);
+						return text(t.warn ? `${t.warn}\n${begun}` : begun);
 					}
 					case "repo": {
 						const run = ownRun(sid);
@@ -3584,6 +3589,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const named = parsed[2] ?? (process.env.STRATEGIUM_THEATRE?.trim() || undefined);
 			const resolved = resolveTheatre(named ?? "none", roots);
 			if (resolved.error) return notify(ctx, `Strategium could not begin: ${end(resolved.error)}`, "warning");
+			if (resolved.warn) notify(ctx, resolved.warn, "warning");
 			const theatre = resolved.name;
 			const key = keyOf(objective);
 			const sid = sidOf(ctx);
@@ -4024,7 +4030,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		if (ctx.agent?.kind === "sub") return;
 		const t = resolveTheatre(process.env.STRATEGIUM_THEATRE?.trim() || "none", roots);
 		notify(ctx, `Strategium loaded with theatre ${t.name}${t.skill ? ` (skill://${t.skill})` : ""}, notifications ${notifyOn(sidOf(ctx)) ? "on" : "off"}.`);
-		if (t.error) notify(ctx, t.error, "warning");
+		const problem = t.error ?? t.warn;
+		if (problem) notify(ctx, problem, "warning");
 		const c = pi.getShortcutConflict(cockpitKey.key as KeyId);
 		if (c) notify(ctx, keyConflict(cockpitKey.key, c), "warning");
 		const rawKey = process.env.STRATEGIUM_COCKPIT_KEY?.trim();
