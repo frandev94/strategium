@@ -2010,7 +2010,7 @@ function voxSubstitutions(t: string): string[] {
 
 // Strict reading: the short options each wrapper gives a value to as the next word (others are valueless; attached values like -n5 are one word). A wrapper not listed (sshpass, winpty, wsl, shell keywords like if/then...) lets every option take one.
 const WRAP_VALUE_OPTS = new Map<string, Set<string>>(
-	Object.entries({ sudo: "-u -g -p -C -h -r -t -U -D -R -T -c -a", xargs: "-I -n -P -L -s -d -E -a -S -J -R", timeout: "-s -k", nice: "-n", time: "-f -o", env: "-u -C -S -P -a -L -U", watch: "-n", doas: "-u -C -a", stdbuf: "-i -o -e", setsid: "", nohup: "", exec: "-a", command: "" }).map(([k, v]) => [k, new Set(v.split(" ").filter(Boolean))]),
+	Object.entries({ sudo: "-u -g -p -C -h -r -t -U -D -R -T -c -a", xargs: "-I -n -P -L -s -d -E -a -S -J -R", timeout: "-s -k", nice: "-n", time: "-f -o", env: "-u -C -S -P -a -L -U", watch: "-n -q", doas: "-u -C -a", stdbuf: "-i -o -e", setsid: "", nohup: "", exec: "-a", command: "" }).map(([k, v]) => [k, new Set(v.split(" ").filter(Boolean))]),
 );
 
 /** Does option word `w` take the next word as its value? Long: unless `--name=v` or `--`; short cluster (getopt): the first value letter, only when it ends the cluster. */
@@ -2023,11 +2023,11 @@ function takesNext(w: string, opts: Set<string> | undefined): boolean {
 }
 
 /** Where a command's head word is: past assignments and, behind a wrapper (env, time, sudo...), past its options and values, up to a word `isHead` accepts. -1: none. */
-function voxHead(words: string[], isHead: (base: string) => boolean, strict = false): number {
+function voxHead(words: string[], isHead: (base: string) => boolean, strict = false, start = 0): number {
 	let wrapped = false;
 	let wrapper = "";
 	let value = false; // strict: this word is the value of the previous option
-	for (let i = 0; i < words.length; i++) {
+	for (let i = start; i < words.length; i++) {
 		const b = voxBase(words[i]);
 		if (/^\w+=/.test(words[i])) continue;
 		if (isHead(b)) return i;
@@ -2194,8 +2194,54 @@ function commandTargets(word: string, words: string[]): Remote | undefined {
 	return hosts.length ? { via: word, targets: [...hosts, ...jumps].map(normHost) } : undefined;
 }
 
+// Long options of env/watch that take a value (as the next word when written without `=`); every other long option is valueless.
+const WRAP_LONG_VALUE = new Map([
+	["env", new Set(["--unset", "--chdir", "--argv0"])],
+	["watch", new Set(["--interval", "--equexit"])],
+]);
+
+/** The command string `env -S` splits or `watch` hands to sh -c, read from the wrapper at `at`; undefined when it has none. `next`: the word where its options end (the walk resumes there). */
+function wrapperScript(words: string[], at: number): { script?: string; next: number } {
+	const wrapper = voxBase(words[at]);
+	const opts = WRAP_VALUE_OPTS.get(wrapper);
+	for (let k = at + 1; k < words.length; k++) {
+		const w = words[k];
+		if (!w.startsWith("-")) {
+			if (wrapper === "env" && /^\w+=/.test(w)) continue;
+			return wrapper === "watch" ? { script: words.slice(k).join(" "), next: k } : { next: k };
+		}
+		if (wrapper === "env") {
+			const [name, ...val] = w.split("=");
+			// env -S splits one string, the words after it are its arguments; getopt_long takes a unique prefix (--sp...)
+			if (name.length >= 3 && "--split-string".startsWith(name)) {
+				const attached = val.length > 0;
+				return { script: (attached ? [val.join("="), ...words.slice(k + 1)] : words.slice(k + 1)).join(" "), next: words.length };
+			}
+			const c = w.startsWith("--") ? -1 : [...w.slice(1)].findIndex(ch => opts?.has("-" + ch));
+			if (c >= 0 && w[c + 1] === "S") return { script: (w.length > c + 2 ? [w.slice(c + 2), ...words.slice(k + 1)] : words.slice(k + 1)).join(" "), next: words.length };
+		}
+		if (w.startsWith("--") && w !== "--") {
+			if (WRAP_LONG_VALUE.get(wrapper)?.has(w)) k++;
+		} else if (takesNext(w, opts)) k++;
+	}
+	return { next: words.length };
+}
+
 function remoteCommand(cmd: VoxCmd, depth: number, out: Remote[]): void {
 	if (cmd.expands && depth < 3) for (const sub of voxSubstitutions(cmd.body)) remoteLine(sub, depth + 1, out);
+	if (depth < 3) {
+		// a wrapper with no script (env A=1 watch '...') hands over to the next one
+		for (let from = 0; from < cmd.words.length; ) {
+			const w = voxHead(cmd.words, b => b === "env" || b === "watch", true, from);
+			if (w < 0) break;
+			const { script, next } = wrapperScript(cmd.words, w);
+			if (script) {
+				remoteLine(script, depth + 1, out);
+				break;
+			}
+			from = next;
+		}
+	}
 	const i = voxHead(cmd.words, b => REMOTE_HEADS.has(b) || b === "eval" || VOX_SHELLS.has(b), true);
 	if (i < 0) return;
 	const head = voxBase(cmd.words[i]);
