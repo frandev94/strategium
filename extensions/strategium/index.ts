@@ -4453,6 +4453,9 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const items = taskItems(e.input);
 			const n = items.filter(item => agentName(String(item.agent ?? "task")) === "battle-brother").length;
 			if (n > 0 && !run.slices) return { block: true, reason: SLICES_REASON };
+			// omp keys an unnamed item's spawn by a name it generates, which squadOf and tierFor cannot match (#262).
+			if (run.slices?.length && items.some(item => isBuilderRole(agentName(String(item.agent ?? "task"))) && !(typeof item.name === "string" && item.name.trim())))
+				return { block: true, reason: "Strategium: give this battle-brother a name (the squad id) so its spawn is counted." };
 			// No builder may start on files an agent is already changing: one still running, or another in this call.
 			// A running squad is compared with its files as last declared.
 			const busy = Object.values(run.agents ?? {}).map(s => run.slices?.find(l => l.id === s.id) ?? s);
