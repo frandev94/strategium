@@ -2585,6 +2585,16 @@ describe("the bundled alarm", () => {
 		expect(await call({ action: "begin", key: "K-1", theatre: "github" })).toStartWith("ERROR unknown theatre github: no ");
 	});
 
+	test("the slash command through a sibling warns once and names the sibling's SKILL.md in its message", async () => {
+		const u = upgraded(siblings);
+		const { command, sent, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
+		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
+		await command("K-9 github");
+		expect(notes.filter(n => n.includes(up)).length).toBe(1);
+		expect(sent[0]).toContain(`with theatre ${file}`);
+		expect(sent[0]).not.toContain("skill://strategium-github");
+	});
+
 	test("own plugin dir gone: the alarm runs the newest sibling's vox.ts and tells once", async () => {
 		const u = upgraded(siblings);
 		const { call, notes } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
