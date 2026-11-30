@@ -24,7 +24,7 @@ From `strategium` `repo` (it arms the guard):
 - `battle-brother` is refused until `strategium` `slices` has declared the squads.
 
 From `begin`, with or without `repo`:
-- Remote access is refused: `ssh`, `scp`, `sftp`, `rsync` with a `host:path` or `rsync://` operand, `ansible` and `ansible-playbook` without `--check` in bash, and `ssh://` paths in `read`, `write`, `edit`, `grep` and `find`. Agents reach only the hosts declared with `strategium` `targets`; you also reach the host (or exact ansible inventory path) the user granted with `strategium` `apply`, matched literally; recorded with `strategium` `apply` when the user grants the run's Apply seal for that environment. It is a pattern list: it stops slips, not a workaround.
+- Remote access is refused: `ssh`, `scp`, `sftp`, `rsync` with a `host:path` or `rsync://` operand, `ansible` and `ansible-playbook` without `--check` in bash, and `ssh://` paths in `read`, `write`, `edit`, `grep` and `find`. Agents reach only the hosts declared with `strategium` `targets`; you also reach the host (or exact ansible inventory path) the user granted with `strategium` `apply`, matched literally; recorded with `strategium` `apply` (`hosts`, `env`), which refuses until the run's `[seal] Apply <env>` item is completed (never under Vox Silence). It is a pattern list: it stops slips, not a workaround.
 
 With names on (`/strategium-config names on`; `strategium` `status` shows `NAMES on`), from `begin`:
 - A `task` item for a roster agent is refused when its `name` is missing, was not handed out by `strategium name`, was handed out for another agent, has already spawned, or repeats another item of the same call.
