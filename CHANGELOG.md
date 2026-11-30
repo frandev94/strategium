@@ -1,3 +1,8 @@
+## [0.2.91] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Keep the wave launched when the squads are declared again
 ## [0.2.90] - 2026-11-30
 
 ### 🐛 Bug Fixes
