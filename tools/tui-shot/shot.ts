@@ -1469,8 +1469,8 @@ async function stepsDebriefScreen(R: Run) {
 	rmSync(join(R.work, "go"), { force: true }); // a work dir omp still holds is not wiped: no stale go
 	await R.typeText("replay-end"); await R.key("enter"); await R.sleep(1.0); await openSnap(R); await R.snap("live");
 	writeFileSync(join(R.work, "go"), ""); // releases the fake stream: it now calls strategium end
-	// "DEBRIEF" (the summary line's label) is only on the final screen: lowercase "debrief" is in the work dir name, which the footer repaints in every live frame (#226).
-	if (!(await R.waitFor(Buffer.from("DEBRIEF"), 15))) throw new Error("the final screen never reached the screen after `strategium end`");
+	// "DEBRIEF" (the summary line's label) is only on the final screen: lowercase "debrief" is in the work dir name, which omp's footer paints before the cockpit opens (#226).
+	if (!(await R.waitFor(Buffer.from("DEBRIEF"), 15))) throw new Error(`the final screen never reached the screen after \`strategium end\`; omp said: ${JSON.stringify(R.out.subarray(-400).toString("utf8"))}`);
 	await R.waitQuiet(1.0, 3.0); await R.snap("debrief", true);
 	await R.key("q"); await R.waitQuiet(1.0, 3.0); await R.snap("closed");
 }
