@@ -46,7 +46,8 @@ An installed but disabled plugin → offer `omp plugin enable <name>`.
   | `web-design-guidelines` | `vercel-labs/agent-skills` |
 
   Several of these repos also ship a skill named `accessibility`; install it only from `addyosmani/web-quality-skills` (always pass `-s`).
-- every skill the chosen theatre names under **Extra skills** (read `skill://strategium-<theatre>`). These are required by the theatre: report each missing one as a missing dependency with where it comes from if known (never invent a source), and say which kind of work it blocks (e.g. every squad, UI squads, study notes). Never mark the install OK while one is missing.
+- every skill the chosen theatre names under **Extra skills** (read `skill://theatre-<theatre>`, or `skill://strategium-<theatre>` for one the plugin ships). These are required by the theatre: report each missing one as a missing dependency with where it comes from if known (never invent a source), and say which kind of work it blocks (e.g. every squad, UI squads, study notes). Never mark the install OK while one is missing.
+- legacy theatres: a user skill folder named `strategium-<t>` that is not one this plugin ships (in omp's agent dir `skills` or `managed-skills`, `~/.agents/skills`, `~/.agent/skills`, or the project's `.omp/skills`, `.agents/skills`, `.agent/skills`) is a theatre from before user theatres were named `theatre-<t>`. It still loads, with a deprecation warning at session start. Report each one and offer, in the same `ask`, to rename the folder to `theatre-<t>` and its frontmatter `name:` to `theatre-<t>`; skip it when a `theatre-<t>` already exists there (report the clash instead).
 
 ## 4. Tools
 - `bun --version` (alarm script). Missing → point to https://bun.sh; the timer still works without sound.
@@ -74,7 +75,7 @@ The recommended config and its reasons are in `<R>/docs/models.md`; read it befo
 
 | Key | Need | Default / how to fill |
 |---|---|---|
-| `STRATEGIUM_THEATRE` | optional | Name `<t>` of an installed `strategium-<t>` skill (list them from `omp skill list --json`); empty → the GitHub theatre when the run's repo is on GitHub, else none |
+| `STRATEGIUM_THEATRE` | optional | Name `<t>` of an installed theatre: your `theatre-<t>` skill or the plugin's `strategium-<t>` (list them from `omp skill list --json`); empty → the GitHub theatre when the run's repo is on GitHub, else none |
 | `STRATEGIUM_STATE_DIR` | optional | leave unset (default `~/.omp/agent/state/strategium`) |
 | `STRATEGIUM_GLYPHS` | optional | `1` only if the user's terminal font is a Nerd Font (ask; show one glyph, e.g. U+F05DA, and ask whether it renders as a book); else leave unset and todo tags stay `[name]` |
 | `STRATEGIUM_NOTIFY` | recommended | `0` (off; sounds and desktop notifications on with `1`; per session `/strategium-config notify on` or `off`) |

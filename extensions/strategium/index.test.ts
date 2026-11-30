@@ -505,7 +505,7 @@ describe("the /strategium command", () => {
 			const roots = skillRoots(["strategium-github"], []);
 			const { call, command, sent, notes } = setup("sess-0001", undefined, { skillRoots: roots });
 			const out = await call({ action: "begin", key: "K-1", theatre: "nope" });
-			expect(out).toBe(`ERROR unknown theatre nope: no ${join(roots.plugin, "strategium-nope", "SKILL.md")}, no ${join(roots.user[0], "theatre-nope", "SKILL.md")}`);
+			expect(out).toBe(`ERROR unknown theatre nope: no ${join(roots.plugin, "strategium-nope", "SKILL.md")}, no ${join(roots.user[0], "theatre-nope", "SKILL.md")}, no ${join(roots.user[0], "strategium-nope", "SKILL.md")}`);
 			await command("K-4 nope");
 			expect(sent).toEqual([]);
 			expect(notes.join("\n")).toContain("unknown theatre nope");
@@ -710,6 +710,24 @@ describe("the /strategium command", () => {
 				skill(roots.user[0], "c", "name: theatre-c # the name\ndescription: x");
 				expect(await begin(roots, "q")).toContain("skill://theatre-q");
 				expect(await begin(roots, "c")).toContain("skill://theatre-c");
+			});
+
+			test("a legacy user strategium-<name> theatre still loads, with a rename warning", async () => {
+				const roots = skillRoots([], ["strategium-urg"]);
+				const out = await begin(roots, "urg");
+				expect(out).toContain("skill://strategium-urg");
+				expect(out).toContain(`WARN theatre urg uses the deprecated folder ${join(roots.user[0], "strategium-urg")}: rename it to theatre-urg`);
+			});
+
+			test("theatre-<name> wins over a legacy strategium-<name>, even in a closer root, and does not warn", async () => {
+				const root = tree();
+				const roots = { plugin: join(root, "plugin"), user: [join(root, "near"), join(root, "far")] };
+				mkdirSync(join(roots.user[0], "strategium-urg"), { recursive: true });
+				writeFileSync(join(roots.user[0], "strategium-urg", "SKILL.md"), "---\nname: strategium-urg\ndescription: x\n---\n");
+				skill(roots.user[1], "urg");
+				const out = await begin(roots, "urg");
+				expect(out).toContain("skill://theatre-urg");
+				expect(out).not.toContain("WARN");
 			});
 		});
 
