@@ -1,3 +1,8 @@
+## [0.2.92] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(extension)* Put plugin cache paths in backticks in rendered text
 ## [0.2.91] - 2026-11-30
 
 ### 🐛 Bug Fixes
