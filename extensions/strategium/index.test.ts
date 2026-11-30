@@ -2558,7 +2558,7 @@ describe("the bundled alarm", () => {
 		const { call } = setup("sess-0001", undefined, { skillRoots: u.skillRoots });
 		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
 		const lines = (await call({ action: "begin", key: "K-1", theatre: "github" })).split("\n");
-		expect(lines.indexOf(`READ ${file} (skill:// still points at the removed install)`)).toBe(lines.indexOf(up) + 1);
+		expect(lines.indexOf(`READ \`${file}\` (skill:// still points at the removed install)`)).toBe(lines.indexOf(up) + 1);
 	});
 
 	test("own install present: it wins over a newer sibling, no warning, own vox.ts", async () => {
@@ -2591,7 +2591,7 @@ describe("the bundled alarm", () => {
 		const file = join(u.cache, "strategium___strategium___0.2.100", "skills", "strategium-github", "SKILL.md");
 		await command("K-9 github");
 		expect(notes.filter(n => n.includes(up)).length).toBe(1);
-		expect(sent[0]).toContain(`with theatre ${file}`);
+		expect(sent[0]).toContain(`with theatre \`${file}\``);
 		expect(sent[0]).not.toContain("skill://strategium-github");
 	});
 
