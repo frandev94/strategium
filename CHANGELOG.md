@@ -1,3 +1,8 @@
+## [0.2.95] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Check which squads a wave launches, not how many
 ## [0.2.94] - 2026-11-30
 
 ### 🐛 Bug Fixes
