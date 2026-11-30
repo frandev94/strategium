@@ -229,21 +229,33 @@ function frontmatter(text: string): Record<string, unknown> | undefined {
 	}
 }
 
+/** Plugin cache dir name `strategium___strategium___<semver>`; group 1 is the version. */
+const CACHE_DIR = /^strategium___strategium___(\d+(?:\.\d+)*)$/;
+
+/** Compare dotted versions per part: negative when a is older. */
+function cmpVer(a: string, b: string): number {
+	const [x, y] = [a, b].map(v => v.split(".").map(Number));
+	return x.reduce((c, n, i) => c || n - (y[i] ?? 0), 0) || x.length - y.length;
+}
+
+/** How the model reads a theatre skill: the sibling's SKILL.md path in backticks after an upgrade from another session (skill:// still points at the removed install), else skill://<skill>. */
+function theatreRef(t: { skill?: string; read?: string }): string {
+	return t.read ? `\`${t.read}\`` : `skill://${t.skill}`;
+}
+
 /**
  * When an upgrade in another session removed our own install, the newest sibling `strategium___strategium___<semver>` that holds `rel`
  * (versions compare per dotted part); undefined when ours still has it or no sibling does. `own` is the path our install serves, `pluginRoot` our install dir, `rel` the path inside any install.
  */
 function newestSibling(own: string, pluginRoot: string, rel: string): { file: string; ver: string } | undefined {
 	if (existsSync(own)) return undefined;
-	let best: { file: string; ver: string; parts: number[] } | undefined;
+	let best: { file: string; ver: string } | undefined;
 	try {
 		for (const d of readdirSync(path.dirname(pluginRoot))) {
-			const ver = d.match(/^strategium___strategium___(\d+(?:\.\d+)*)$/)?.[1];
+			const ver = d.match(CACHE_DIR)?.[1];
 			const file = path.join(path.dirname(pluginRoot), d, rel);
 			if (!ver || !existsSync(file)) continue;
-			const parts = ver.split(".").map(Number);
-			const cmp = best ? parts.reduce((c, n, i) => c || n - (best!.parts[i] ?? 0), 0) || parts.length - best.parts.length : 1;
-			if (cmp > 0) best = { file, ver, parts };
+			if (!best || cmpVer(ver, best.ver) > 0) best = { file, ver };
 		}
 	} catch {
 		// No readable cache: today's behaviour.
@@ -860,8 +872,8 @@ function fullStatus(sid: string, roots: SkillRoots): string {
 	const runs = allRuns().map(r => {
 		// A run whose session is gone (crash) still has its file: say so, or the user counts it twice.
 		const stale = holds(stateDir(), r.key, r.sid) ? "" : " (stale: its session is gone)";
-		const skill = resolveTheatre(r.theatre, roots).skill;
-		return `RUN ${r.key} theatre=${r.theatre} repo=${r.repo ?? "none"} session=${shortSid(r.sid)}${r.sid === sid ? " (this session)" : ""}${stale}${skill ? ` skill=skill://${skill}` : ""}`;
+		const t = resolveTheatre(r.theatre, roots);
+		return `RUN ${r.key} theatre=${r.theatre} repo=${r.repo ?? "none"} session=${shortSid(r.sid)}${r.sid === sid ? " (this session)" : ""}${stale}${t.skill ? ` skill=${theatreRef(t)}` : ""}`;
 	});
 	return [statusLines(), ...runs].join("\n");
 }
@@ -2513,7 +2525,9 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	const upgradeLine = (ver?: string) => {
 		if (!ver || upgradeTold) return undefined;
 		upgradeTold = true;
-		return `WARN Strategium was upgraded to ${ver} in another session: restart omp to load its code`;
+		// The running install's version is its cache dir's suffix; a sibling below it is a downgrade.
+		const mine = path.basename(path.dirname(roots.plugin)).match(CACHE_DIR)?.[1];
+		return `WARN Strategium was ${mine && cmpVer(ver, mine) < 0 ? "changed" : "upgraded"} to ${ver} in another session: restart omp to load its code`;
 	};
 	const voxFor = (ctx: SessionCtx) => {
 		const own = path.join(path.dirname(roots.plugin), "alarm", "vox.ts");
@@ -3080,8 +3094,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		writeRun(begun);
 		followRun(begun, sid, ctx);
 		vaultEvent(ctx, begun, "begin", "run begun");
-		const skill = resolveTheatre(theatre, roots).skill;
-		return `${statusLines()}${quiet ? "\nVOX SILENCE on" : ""}${skill ? `\nTHEATRE ${theatre} skill://${skill}` : ""}`;
+		const t = resolveTheatre(theatre, roots);
+		return `${statusLines()}${quiet ? "\nVOX SILENCE on" : ""}${t.skill ? `\nTHEATRE ${theatre} ${theatreRef(t)}` : ""}`;
 	}
 
 	/** End the session's run. When it was its own, the tools come back and the Strategium theme plays; a takeover end does neither. */
@@ -3749,7 +3763,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					? `Read skill://strategium and run it for the objective ${objective}; no theatre was named: take the default theatre from the skill's Theatre section.`
 					: theatre === "none"
 						? `Read skill://strategium and run it for the objective ${objective} with no theatre.`
-						: `Read skill://strategium and run it for the objective ${objective} with theatre ${resolved.read ? `\`${resolved.read}\`` : `skill://${resolved.skill}`}.`} ${note}`,
+						: `Read skill://strategium and run it for the objective ${objective} with theatre ${theatreRef(resolved)}.`} ${note}`,
 			);
 		},
 	});
@@ -3789,11 +3803,11 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		} catch (err) {
 			if (!(err instanceof NewShift)) throw err;
 			const theatreName = resolveTheatre(run.theatre, roots);
-			const skill = theatreName.skill ?? `strategium-${theatreName.name}`;
+			const skillRef = theatreRef({ skill: theatreName.skill ?? `strategium-${theatreName.name}`, read: theatreName.read });
 			pi.sendUserMessage(
 				run.theatre === "none"
 					? `New Strategium shift for ${focusOf(run)}: ask me today's booked minutes, then call strategium start with booked.`
-					: `New Strategium shift for ${focusOf(run)}: read today's booked minutes for it as skill://${skill} Muster says (including what to do when it is not booked today), then call strategium start with booked. If I already worked on it today before this, propose those minutes as Muster does and record them with strategium add after my OK.`,
+					: `New Strategium shift for ${focusOf(run)}: read today's booked minutes for it as ${skillRef} Muster says (including what to do when it is not booked today), then call strategium start with booked. If I already worked on it today before this, propose those minutes as Muster does and record them with strategium add after my OK.`,
 			);
 		}
 	});
@@ -4160,7 +4174,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	pi.on("session_start", (_e: unknown, ctx: SessionCtx) => {
 		if (ctx.agent?.kind === "sub") return;
 		const t = resolveTheatre(process.env.STRATEGIUM_THEATRE?.trim() || "none", roots);
-		notify(ctx, `Strategium loaded with theatre ${t.name}${t.skill ? ` (skill://${t.skill})` : ""}, notifications ${notifyOn(sidOf(ctx)) ? "on" : "off"}.`);
+		notify(ctx, `Strategium loaded with theatre ${t.name}${t.skill ? ` (${theatreRef(t)})` : ""}, notifications ${notifyOn(sidOf(ctx)) ? "on" : "off"}.`);
 		const problem = t.error ?? t.warn;
 		if (problem) notify(ctx, problem, "warning");
 		const c = pi.getShortcutConflict(cockpitKey.key as KeyId);
