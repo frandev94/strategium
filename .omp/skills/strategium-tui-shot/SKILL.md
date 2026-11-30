@@ -43,7 +43,7 @@ Add a seed: add an entry to `SEEDS` with `phases` (list of `{name, tasks:[{conte
 ## Replays: regressions as scenarios
 
 ```
-bun tools/tui-shot/shot.ts --replay=ask-behind-cockpit --plugin=%TEMP%\strategium-tui-shot\plugin-head   # one scenario: exit 0 PASS, 1 FAIL, 2 unknown name (lists the names)
+bun tools/tui-shot/shot.ts --replay=ask-behind-cockpit --plugin=%TEMP%\strategium-tui-shot\plugin-head   # one scenario: exit 0 PASS or SKIP, 1 FAIL, 2 unknown name (lists the names)
 bun tools/tui-shot/shot.ts --all --plugin=%TEMP%\strategium-tui-shot\plugin-head                          # every scenario, then a table with the plugin's sha; exit 1 if a FIXED or KNOWN one does not PASS
 ```
 
@@ -99,7 +99,7 @@ Not replayable on screen: R11 (the code path is gone; `no-widget` covers its rep
 
 ### In CI
 
-`.github/workflows/tui-shot.yml` runs `bun tools/tui-shot/shot.ts --all --shard=I/3 --no-png` (three time-balanced shards per omp leg, so each job stays under 5 min; `--shard=I/N` is 1-based, needs `--all`, and splits by the `SHARD_SECS` table in `shot.ts`, which needs refreshing when replays change much) on `windows-latest` for pull requests that touch `extensions/`, `tools/tui-shot/`, `skills/strategium/todo.ts`, `alarm/` (the two files outside `extensions/` that the cockpit imports), `package.json`, `bun.lock` or the workflow itself (and by hand with `workflow_dispatch`); a newer push to the same ref cancels the run in progress. omp is the devDependency's `node_modules\.bin\omp.exe`: bump the pin on purpose, the replays run on the bump. When the Replays step fails, a step reruns each `FAIL` scenario (at most 5, 5 minutes) with `--all-png` (a PNG of every snapshot) into `rerun/`, so the main run's `.raw`/`.html` stay intact. Pass or fail, the job summary shows the `--all` table (scenario, R, kind, result, first failing check). The artifact `tui-shot` holds the `.raw`/`.html`/PNGs and the log. No model is called.
+`.github/workflows/tui-shot.yml` runs `bun tools/tui-shot/shot.ts --all --shard=I/3 --no-png` (three time-balanced shards per omp leg, so each job stays under 5 min; `--shard=I/N` is 1-based, needs `--all`, and splits by the `SHARD_SECS` table in `shot.ts`, which needs refreshing when replays change much) on `windows-latest` for pull requests that touch `extensions/`, `tools/tui-shot/`, `skills/strategium/todo.ts`, `alarm/` (the two files outside `extensions/` that the cockpit imports), `package.json`, `bun.lock` or the workflow itself (and by hand with `workflow_dispatch`); a newer push to the same ref cancels the run in progress. omp is the devDependency's `node_modules\.bin\omp.exe`: bump the pin on purpose, the replays run on the bump. When the Replays step fails, a step reruns each `FAIL` scenario (at most 5, 5 minutes) with `--all-png` (a PNG of every snapshot) into `rerun/`, so the main run's `.raw`/`.html` stay intact. Pass or fail, the job summary shows the `--all` table (scenario, R, kind, result, first failing check). Each job uploads its artifact `tui-shot-omp-<omp>-shard-<i>` (`.github/workflows/tui-shot.yml:73`) with the `.raw`/`.html`/PNGs and the log. No model is called.
 
 When the omp pin is bumped, a KNOWN scenario that turns red may mean upstream fixed the limit it pins: update its kind instead of weakening the check.
 

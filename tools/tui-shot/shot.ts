@@ -1686,6 +1686,10 @@ export function shardOf(names: string[], i: number, n: number, secs: Record<stri
 export function allExit(rows: Row[]) {
 	return rows.some(([, , kind, res]) => kind !== "OPEN" && res !== "PASS" && res !== "SKIP") ? 1 : 0;
 }
+/** --replay NAME: 1 unless the one scenario PASSed or SKIPped, the same rule as allExit. */
+export function replayExit(res: string) {
+	return res !== "PASS" && res !== "SKIP" ? 1 : 0;
+}
 
 async function runReplays(): Promise<number> {
 	if (A.replay !== null && !Object.hasOwn(REPLAYS, A.replay)) {
@@ -1696,7 +1700,7 @@ async function runReplays(): Promise<number> {
 	console.log(`plugin ${PLUGIN} sha ${shaOf(PLUGIN)}${A.shard ? `; shard ${A.shard[0]}/${A.shard[1]}: ${names.length} scenarios` : ""}`);
 	const rows: Row[] = [];
 	for (const n of names) rows.push([n, REPLAYS[n].r, REPLAYS[n].kind, ...(await replay(n))]);
-	if (!A.all) return rows[0][3] === "PASS" ? 0 : 1;
+	if (!A.all) return replayExit(rows[0][3]);
 	console.log(`\n${TABLE_HEAD}`);
 	for (const row of rows) console.log(tableRow(row));
 	console.log(totalLine(rows, A.shard));
