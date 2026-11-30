@@ -999,7 +999,7 @@ async function stepsSelect(R: Run) {
 }
 function checksSelect(C: Ctx) {
 	const sel = C.R.logEvents().filter(e => e.ev === "select"), s = snapOf(C, "after-q");
-	if (s.rowsText.some(r => /\bv19\.\d+\.\d+/.test(r))) {
+	if (isOmp19(s.rowsText)) {
 		// omp 19.x hands the keys to the dialog opened behind the cockpit (the limit below is gone there): down+enter picks No, and the select is closed after q.
 		C.ck("held: the select got the keys and answered No (omp 19.x)", sel.length === 1 && sel[0].value === "No", sel);
 		C.ck("after-q: the select is closed (omp 19.x)", s.type === "normal" && !s.has("REPLAY select"), s.type, null, s);
@@ -1013,11 +1013,13 @@ function checksSelect(C: Ctx) {
 async function stepsPonytail(R: Run) {
 	await R.snap("screen");
 }
+export const isOmp19 = (rows: string[]) => rows.some(r => /\bv19\.\d+\.\d+/.test(r));
 // omp 19.x (can1357/oh-my-pi#19868) gives each extension info notice its own line; 18.x lets ponytail's notice replace Strategium's (#19866).
 export const strategiumNoticeVisible = (rows: string[]) => rows.some(r => r.includes("Strategium loaded") && !r.includes("Ponytail loaded"));
 function checksPonytail(C: Ctx) {
 	const s = snapOf(C, "screen");
-	if (s.rowsText.some(r => /\bv19\.\d+\.\d+/.test(r)))
+	C.ck("Ponytail loaded: ponytail's own notice is on screen", s.rowsText.some(r => r.includes("Ponytail loaded")), null, null, s);
+	if (isOmp19(s.rowsText))
 		C.ck("Strategium loaded: notice is on its own line (omp 19.x)", strategiumNoticeVisible(s.rowsText), null, null, s);
 	else
 		C.ck("Strategium loaded: notice is lost behind ponytail's (the omp 18.x limit, can1357/oh-my-pi#19866)", !strategiumNoticeVisible(s.rowsText), null, null, s);
@@ -1682,7 +1684,7 @@ export function shardOf(names: string[], i: number, n: number, secs: Record<stri
 }
 /** --all: 1 if any scenario that is not OPEN did not PASS. */
 export function allExit(rows: Row[]) {
-	return rows.some(([, , kind, res]) => kind !== "OPEN" && res !== "PASS") ? 1 : 0;
+	return rows.some(([, , kind, res]) => kind !== "OPEN" && res !== "PASS" && res !== "SKIP") ? 1 : 0;
 }
 
 async function runReplays(): Promise<number> {

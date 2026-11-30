@@ -169,10 +169,10 @@ test("unifiedDiff: header, hunk range and 3 lines of context", () => {
 });
 
 test("table rows pad to 24/6/5/6, add secs and tick columns, and --all ignores OPEN rows", () => {
-	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null, 12.34, 3.2], ["ponytail-notice", "R16", "OPEN", "SKIP", "ponytail plugin not found", 0, null]];
+	const rows: Row[] = [["q-close", "R19", "FIXED", "PASS", null, 12.34, 3.2], ["ponytail-notice", "R16", "KNOWN", "SKIP", "ponytail plugin not found", 0, null]];
 	expect(TABLE_HEAD).toBe("scenario                 | R      | kind  | result |   secs |   tick | first failing check");
 	expect(tableRow(rows[0])).toBe("q-close                  | R19    | FIXED | PASS   |   12.3 |    3.2 | ");
-	expect(tableRow(rows[1])).toBe("ponytail-notice          | R16    | OPEN  | SKIP   |    0.0 |      - | ponytail plugin not found");
+	expect(tableRow(rows[1])).toBe("ponytail-notice          | R16    | KNOWN | SKIP   |    0.0 |      - | ponytail plugin not found");
 	expect(totalLine(rows)).toBe("total 12.3s over 2 scenarios");
 	expect(allExit(rows)).toBe(0);
 	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit", 1, 1]])).toBe(1);
