@@ -3186,6 +3186,22 @@ describe("remote access guard (#23)", () => {
 		expect(a.tool("bash", ssh, a.sub)).toBeUndefined();
 	});
 
+	test("a restart stamps the new process on the run, so agents are judged again", async () => {
+		const { s, tool, sub, runFile } = await run();
+		writeFileSync(runFile, JSON.stringify({ ...JSON.parse(readFileSync(runFile, "utf8")), pid: process.pid + 1 }));
+		expect(tool("bash", ssh, sub)).toBeUndefined();
+		s.start();
+		expect(JSON.parse(readFileSync(runFile, "utf8")).pid).toBe(process.pid);
+		expect(tool("bash", ssh, sub)?.block).toBe(true);
+	});
+
+	test("a run whose claim is released does not judge agents", async () => {
+		const { s, tool, sub } = await run();
+		expect(tool("bash", ssh, sub)?.block).toBe(true);
+		release(s.dir, "K-1", "sess-0001");
+		expect(tool("bash", ssh, sub)).toBeUndefined();
+	});
+
 	test("with no run nothing is refused", () => {
 		const s = setup();
 		const ctx = { ...s.ctx, agent: { kind: "sub", id: "A1" } };

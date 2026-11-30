@@ -514,6 +514,8 @@ describe("remote access matcher (#23)", () => {
 		["bash -c 'ssh h'", ["h"]], ['sh -c "cd x; ssh h"', ["h"]], ["bash -lc 'ssh h'", ["h"]], ["eval ssh h", ["h"]], ["cmd /c ssh h", ["h"]], ["bash -c \"bash -c 'ssh h'\"", ["h"]],
 		["bash <<X\nssh h\nX", ["h"]], ["ssh h <<EOF\nls\nEOF", ["h"]], ["ssh h 2>&1", ["h"]], ["ssh h >/dev/null", ["h"]], ["2>&1 ssh h", ["h"]], ["s\\sh h", ["h"]],
 		["/usr/bin/ssh h", ["h"]], ["C:\\Windows\\System32\\OpenSSH\\ssh.exe h", ["h"]], ["SSH.EXE h", ["h"]], ["ssh a; scp bb:/x .", ["a", "bb"]],
+		// wrappers that run a command: caught behind their options
+		["watch -n 5 ssh h", ["h"]], ["xargs -I{} ssh {}", ["{}"]], ["until ssh h; do sleep 1; done", ["h"]], ["exec ssh h", ["h"]], ["sshpass -p x ssh h", ["h"]], ["winpty ssh h", ["h"]], ["wsl ssh h", ["h"]], ["sudo sshpass -e ssh h", ["h"]], ["mosh u@h", ["h"]], ["ssh-copy-id -i k u@h", ["h"]],
 	])("%j reaches %j", (cmd, want) => expect(hosts(cmd)).toEqual(want));
 
 	test.each([
@@ -521,8 +523,23 @@ describe("remote access matcher (#23)", () => {
 		"rsync -a ./x ./y", "rsync -a C:/a D:/b", "rsync --exclude a:b ./x ./y", "scp ./a ./b", "scp ./a:b ./c", "scp C:\\a D:\\b",
 		"ansible-playbook --check -i prod site.yml", "ansible-playbook -C site.yml", "ansible all --syntax-check", "ansible --version", "ansible-playbook --list-hosts -i x p.yml",
 		"bash -c 'echo ssh h'", "cat <<EOF\nssh h\nEOF", "sshd -t", "ssh-keygen -l -f k", "ssh-add -l",
+		// a word that only looks like the command, behind a wrapper (#23 penance)
+		"timeout 60 grep -rn ssh src", "time rg ssh extensions", "if grep -q ssh ~/.ssh/config; then echo y; fi", "git ls-files | xargs grep -l ssh docs", "{ echo ssh h; }", "nohup bun test ssh guard", "sudo apt install ssh rsync",
+		"while grep -q ansible log; do sleep 1; done", "doas grep ansible-playbook Makefile", "nice -n 5 grep -rn ssh docs", "sudo service ssh restart", "sudo apt install -y ssh curl", "xargs grep ssh README.md",
 	])("%j stays local", cmd => expect(hosts(cmd)).toBeUndefined());
 
+	test("an unnamed host says to name it on the command line", () => {
+		const why = remoteBlock({ applied: ["x"] }, "captain", "bash", { command: "ansible-playbook site.yml" })!;
+		expect(why).toContain("ansible-playbook without --check: an unnamed host");
+		expect(why).toContain("inventory with -i");
+		expect(remoteBlock({}, "sub", "bash", { command: "ssh $H" })).toContain("inventory with -i");
+		expect(remoteBlock({}, "sub", "bash", { command: "ssh h" })).not.toContain("inventory with -i");
+	});
+	test("path may be a list", () => expect(remoteTargets("read", { path: ["a.ts", "ssh://h/x"] })?.targets).toEqual(["h"]));
+	test("escapes that change nothing read once; one that does is still read", () => {
+		expect(remoteTargets("bash", { command: "ssh h" })?.targets).toEqual(["h"]);
+		expect(remoteTargets("bash", { command: "s\\sh h" })?.targets).toEqual(["h"]);
+	});
 	test("a refusal names every host it reaches", () => {
 		expect(remoteTargets("bash", { command: "ssh a; ansible-playbook -i b p.yml" })).toEqual({ via: "ssh, ansible-playbook without --check", targets: ["a", "b"] });
 	});

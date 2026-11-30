@@ -1985,14 +1985,16 @@ function voxSubstitutions(t: string): string[] {
 }
 
 /** Where a command's head word is: past assignments and, behind a wrapper (env, time, sudo...), past its options and values, up to a word `isHead` accepts. -1: none. */
-function voxHead(words: string[], isHead: (base: string) => boolean): number {
+function voxHead(words: string[], isHead: (base: string) => boolean, strict = false): number {
 	let wrapped = false;
 	for (let i = 0; i < words.length; i++) {
 		const b = voxBase(words[i]);
 		if (/^\w+=/.test(words[i])) continue;
 		if (isHead(b)) return i;
-		if (VOX_WRAP.has(b)) wrapped = true;
+		if (VOX_WRAP.has(b) || (strict && REMOTE_WRAP.has(b))) wrapped = true;
 		else if (!wrapped) return -1;
+		// strict: behind a wrapper only an option, its value or a number/duration may come before the command (`timeout 60 grep -rn ssh src` runs grep)
+		else if (strict && !words[i].startsWith("-") && !/^[\d.]+[smhd]?$/.test(words[i]) && !words[i - 1]?.startsWith("-")) return -1;
 	}
 	return -1;
 }
@@ -2075,12 +2077,14 @@ export function voxBlock(command: string, late: boolean): string | undefined {
 }
 
 // Remote access (#23): read from the same quote-resolved commands and head walk as Vox Silence, so the wrappers and shells it unwraps are unwrapped here too.
-// shortcut: a pattern list like bashBlock, not a shell parser: not seen: an alias or function named ssh, `echo ssh h | bash`, `here-string | bash`, a command inside "$(…)"
+// shortcut: a pattern list like bashBlock, not a shell parser: not seen: an alias or function named ssh, `echo ssh h | bash`, `here-string | bash`, a backtick operand (``ssh `cmd` ``), `autossh`, `find -exec`, `ionice`/`flock` wrappers, a command inside "$(…)"
 // within double quotes, `xargs`-built commands, shells nested deeper than three levels. Upgrade when a run slips one through.
-const REMOTE_HEADS = new Set(["ssh", "scp", "sftp", "rsync", "ansible", "ansible-playbook"]);
+// Wrappers that only ever run a remote command: kept out of VOX_WRAP so Vox Silence reads as before.
+const REMOTE_WRAP = new Set(["sshpass", "winpty", "wsl"]);
+const REMOTE_HEADS = new Set(["ssh", "scp", "sftp", "rsync", "ansible", "ansible-playbook", "mosh", "ssh-copy-id"]);
 const ANSIBLE_SAFE = new Set(["--check", "-C", "--syntax-check", "--list-hosts", "--list-tasks", "--list-tags", "--version"]);
 // Options that take a value, per command: attached (-p22) or the next word.
-const VALUE_LETTERS = { ssh: "BbcDEeFIiJLlmOoPpQRSWw", sftp: "BbcDFiJloPRSs", scp: "cDFiJloPSX", rsync: "eBfMT" } as const;
+const VALUE_LETTERS = { ssh: "BbcDEeFIiJLlmOoPpQRSWw", mosh: "BbcDEeFIiJLlmOoPpQRSWw", "ssh-copy-id": "BbcDEeFIiJLlmOoPpQRSWw", sftp: "BbcDFiJloPRSs", scp: "cDFiJloPSX", rsync: "eBfMT" } as const;
 // rsync options that take their value as the next word (`--exclude a:b` is a pattern, not a host).
 const RSYNC_LONG_VALUE = /^--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|rsync-path|port|bwlimit|chmod|chown|backup-dir|suffix|partial-dir|temp-dir|compare-dest|copy-dest|link-dest|log-file|out-format|info|debug|timeout|contimeout|max-size|min-size|password-file|address|sockopts)$/;
 // A letter, a colon and a slash is a Windows drive (C:/a, C:\a), not a host.
@@ -2143,7 +2147,7 @@ function commandTargets(word: string, words: string[]): Remote | undefined {
 
 function remoteCommand(cmd: VoxCmd, depth: number, out: Remote[]): void {
 	if (cmd.expands && depth < 3) for (const sub of voxSubstitutions(cmd.body)) remoteLine(sub, depth + 1, out);
-	const i = voxHead(cmd.words, b => REMOTE_HEADS.has(b) || b === "eval" || VOX_SHELLS.has(b));
+	const i = voxHead(cmd.words, b => REMOTE_HEADS.has(b) || b === "eval" || VOX_SHELLS.has(b), true);
 	if (i < 0) return;
 	const head = voxBase(cmd.words[i]);
 	const rest = cmd.words.slice(i + 1);
@@ -2160,7 +2164,8 @@ function remoteCommand(cmd: VoxCmd, depth: number, out: Remote[]): void {
 // Two readings, as voxLineRefusal: the line itself, and (outermost level only) with the escapes before word characters removed (s\sh h).
 function remoteLine(line: string, depth: number, out: Remote[]): void {
 	if (!line) return;
-	for (const text of depth === 0 ? [line, line.replace(/(?<![a-z]:)\\(?=\w)/gi, "")] : [line]) // not after a drive colon: C:\a is a path
+	const plain = depth === 0 ? line.replace(/(?<![a-z]:)\\(?=\w)/gi, "") : line; // not after a drive colon: C:\a is a path
+	for (const text of plain !== line ? [line, plain] : [line])
 		for (const cmd of voxCommands(text)) remoteCommand(cmd, depth, out);
 }
 
@@ -2173,7 +2178,7 @@ export function remoteTargets(name: string, input: unknown): Remote | undefined 
 	const hits: Remote[] = [];
 	if (name === "bash") remoteLine(typeof args.command === "string" ? args.command : "", 0, hits);
 	else {
-		const entries = [...editTargets(name, args), ...(typeof args.path === "string" ? args.path.split(";") : []), ...(Array.isArray(args.paths) ? args.paths : []), ...(typeof args.file === "string" ? [args.file] : [])];
+		const entries = [...editTargets(name, args), ...(typeof args.path === "string" ? args.path.split(";") : Array.isArray(args.path) ? args.path : []), ...(Array.isArray(args.paths) ? args.paths : []), ...(typeof args.file === "string" ? [args.file] : [])];
 		// Bare ssh:// only lists the configured hosts.
 		const hosts = entries.filter((e): e is string => typeof e === "string" && /^ssh:\/\/[^/\s]/i.test(e.trim())).map(normHost);
 		if (hosts.length) hits.push({ via: "ssh://", targets: hosts });
@@ -2190,10 +2195,12 @@ export function remoteBlock(run: { targets?: string[]; applied?: string[] }, who
 	const granted = new Set([...list(run.targets), ...(who === "captain" ? list(run.applied) : [])]);
 	const missing = hit.targets.filter(t => !t || !granted.has(t)).map(t => t || "an unnamed host");
 	if (!missing.length) return undefined;
-	const what = `(${hit.via} ${missing.join(", ")})`;
+	const unnamed = missing.includes("an unnamed host");
+	const what = `(${hit.via}: ${missing.join(", ")})`;
+	const fix = unnamed ? " An unnamed host cannot be granted: put the host (or, for ansible, the inventory with -i) on the command line, then declare that name or path." : "";
 	return who === "sub"
-		? `Strategium: agents reach no remote machine during a run ${what}. Only the plan's throwaway targets are allowed; the Captain declares them with strategium action targets.`
-		: `Strategium: the Captain reaches no remote machine before the Apply seal for its environment ${what}. Once the Chapter Master grants Apply, record it with strategium action apply (hosts); throwaway targets are declared with strategium action targets.`;
+		? `Strategium: agents reach no remote machine during a run ${what}. Only the plan's throwaway targets are allowed; the Captain declares them with strategium action targets.${fix}`
+		: `Strategium: the Captain reaches no remote machine before the Apply seal for its environment ${what}. Once the Chapter Master grants Apply, record it with strategium action apply (hosts); throwaway targets are declared with strategium action targets.${fix}`;
 }
 
 /** The run's remote grants for `status`: one line each, none when empty. */
