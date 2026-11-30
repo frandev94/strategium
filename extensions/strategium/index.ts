@@ -3279,7 +3279,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						if (t.error) return text(t.error);
 						const begun = await beginRun(sid, params.key, t.name, params.booked, params.spent, params.takeover, params.archmagos, ctx, undefined, cleanVia(params.via), params.vox_silence);
 						const up = upgradeLine(t.upgraded);
-						return text([t.warn, up, t.read && `READ ${t.read} (skill:// still points at the removed install)`, begun].filter(Boolean).join("\n"));
+						return text([t.warn, up, t.read && `READ \`${t.read}\` (skill:// still points at the removed install)`, begun].filter(Boolean).join("\n"));
 					}
 					case "repo": {
 						const run = ownRun(sid);
@@ -3742,7 +3742,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					? `Read skill://strategium and run it for the objective ${objective}; no theatre was named: take the default theatre from the skill's Theatre section.`
 					: theatre === "none"
 						? `Read skill://strategium and run it for the objective ${objective} with no theatre.`
-						: `Read skill://strategium and run it for the objective ${objective} with theatre ${resolved.read ?? `skill://${resolved.skill}`}.`} ${note}`,
+						: `Read skill://strategium and run it for the objective ${objective} with theatre ${resolved.read ? `\`${resolved.read}\`` : `skill://${resolved.skill}`}.`} ${note}`,
 			);
 		},
 	});
