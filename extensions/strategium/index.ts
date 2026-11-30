@@ -263,6 +263,12 @@ function newestSibling(own: string, pluginRoot: string, rel: string): { file: st
 	return best;
 }
 
+/** How the /strategium kickoff names the Captain skill: the newest sibling's SKILL.md in backticks when an upgrade removed our own install, else skill://strategium. */
+function captainRef(roots: SkillRoots): { ref: string; upgraded?: string } {
+	const sibling = newestSibling(roots.plugin, path.dirname(roots.plugin), path.join("skills", "strategium", "SKILL.md"));
+	return { ref: sibling ? `\`${sibling.file}\`` : "skill://strategium", upgraded: sibling?.ver };
+}
+
 /** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>`, then (deprecated, with a warning) a user's old `strategium-<name>`; a user skill needs a description, as omp requires. `none` has no skill. Either prefix may be spelled out. `upgraded` is the version of the sibling install that served a plugin skill. */
 function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?: string; error?: string; warn?: string; upgraded?: string; read?: string } {
 	const sibling = newestSibling(roots.plugin, path.dirname(roots.plugin), "skills");
@@ -3758,12 +3764,15 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				}
 			}
 			refreshFooter?.();
+			const { ref: captain, upgraded } = captainRef(roots);
+			const upCaptain = upgradeLine(upgraded);
+			if (upCaptain) notify(ctx, upCaptain, "warning");
 			pi.sendUserMessage(
 				`${named === undefined
-					? `Read skill://strategium and run it for the objective ${objective}; no theatre was named: take the default theatre from the skill's Theatre section.`
+					? `Read ${captain} and run it for the objective ${objective}; no theatre was named: take the default theatre from the skill's Theatre section.`
 					: theatre === "none"
-						? `Read skill://strategium and run it for the objective ${objective} with no theatre.`
-						: `Read skill://strategium and run it for the objective ${objective} with theatre ${theatreRef(resolved)}.`} ${note}`,
+						? `Read ${captain} and run it for the objective ${objective} with no theatre.`
+						: `Read ${captain} and run it for the objective ${objective} with theatre ${theatreRef(resolved)}.`} ${note}`,
 			);
 		},
 	});
