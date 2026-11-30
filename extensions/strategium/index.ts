@@ -2022,7 +2022,7 @@ function voxSubstitutions(t: string): string[] {
 
 // Strict reading: the short options each wrapper gives a value to as the next word (others are valueless; attached values like -n5 are one word). A wrapper not listed (sshpass, winpty, wsl, shell keywords like if/then...) lets every option take one.
 const WRAP_VALUE_OPTS = new Map<string, Set<string>>(
-	Object.entries({ sudo: "-u -g -p -C -h -r -t -U -D -R -T -c -a", xargs: "-I -n -P -L -s -d -E -a -S -J -R", timeout: "-s -k", nice: "-n", time: "-f -o", env: "-u -C -S -P -a -L -U", watch: "-n -q", doas: "-u -C -a", stdbuf: "-i -o -e", setsid: "", nohup: "", exec: "-a", command: "" }).map(([k, v]) => [k, new Set(v.split(" ").filter(Boolean))]),
+	Object.entries({ sudo: "-u -g -p -C -h -r -t -U -D -R -T -c -a", xargs: "-I -n -P -L -s -d -E -a -S -J -R", timeout: "-s -k", nice: "-n", time: "-f -o", env: "-u -C -S -P -a -L -U", watch: "-n -q -s", doas: "-u -C -a", stdbuf: "-i -o -e", setsid: "", nohup: "", exec: "-a", command: "" }).map(([k, v]) => [k, new Set(v.split(" ").filter(Boolean))]),
 );
 
 // Long options that take a value as the next word (`--opt v`); every other long option is valueless. getopt_long takes any unique prefix (--us = --user). Options whose value is optional (xargs --replace/--eof/--max-lines, watch --differences, env --*-signal) take one only as `--opt=v`, so they are not listed.

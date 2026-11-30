@@ -560,7 +560,7 @@ describe("remote access matcher (#23)", () => {
 		// long options: valueless unless the wrapper's value-taking list names them; `--opt=v` and equals-only options never take the next word (#252)
 		"xargs --null grep -l ssh docs", "sudo --preserve-env grep ssh x", "sudo --preserve-env=PATH grep ssh x", "xargs --replace grep ssh docs", "xargs --eof grep ssh docs", "xargs --max-lines grep ssh docs",
 		"watch --differences grep ssh log", "sudo --user=x grep ssh x", "timeout --foreground 5 grep ssh x", "xargs --no-run-if-empty grep ssh docs",
-		"sudo --login grep ssh x",
+		"sudo --login grep ssh x", "sudo -- grep ssh x",
 	])("%j stays local", cmd => expect(hosts(cmd)).toBeUndefined());
 
 	test.each([
@@ -569,6 +569,7 @@ describe("remote access matcher (#23)", () => {
 		["stdbuf --output L ssh h", ["h"]], ["env -S '-i -u X ssh h'", ["h"]], ["env -S '-i' ssh h", ["h"]],
 		["sudo --auth-type x ssh h", ["h"]], ["sudo --au x ssh h", ["h"]], ["sudo --login ssh h", ["h"]], ["sudo --p x ssh h", ["h"]], ["sudo --lo x ssh h", ["h"]], ["watch --shotsdir d ssh h", ["h"]],
 		["env -S '--unset=X ssh h'", ["h"]], ["env -S '-- ssh h'", ["h"]],
+		["env --split-string='-i ssh h'", ["h"]], ["watch -s d ssh h", ["h"]],
 	])("%j reaches %j (#252)", (cmd, want) => expect(hosts(cmd)).toEqual(want));
 
 	test("an unnamed host says to name it on the command line", () => {
