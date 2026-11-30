@@ -3625,6 +3625,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 							return text("ERROR signal takes pct 0-100, eta_min 0-10080, line text, blocked true or false");
 						if (blocked && !cap(oneLine(line))) return text("ERROR signal blocked: true needs a non-empty line saying what you wait for: the Captain reads it in the alarm");
 						// A change of blocked is written at once: the Captain must not wait for the 1 s throttle to hear it.
+						mine.rateLimited = false;
 						const ok = recordLive(ctx, 0, { pct, eta_min, line: cap(oneLine(line)) || undefined, blocked: blocked || undefined }, !!blocked !== mine.wroteBlocked);
 						return text(ok ? "SIGNAL ok" : "SIGNAL ignored (no Strategium run)");
 					}
@@ -4553,7 +4554,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	// shortcut: a child in another OS process reads no pointer (its pid differs) and writes nothing; upgrade if omp moves subagents out of process.
 	// shortcut: a lost tool_execution_end leaves `busy` up, so that agent never counts as stalled; upgrade if the host drops those events.
 	const LIVE_MS = 1000;
-	const mine = { since: 0, at: 0, busy: 0, wrote: 0, wroteBlocked: false, row: {} as Partial<Live>, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+	const RATE_LIMIT_BLOCK_MS = 15 * 60_000;
+	const mine = { since: 0, at: 0, busy: 0, wrote: 0, wroteBlocked: false, rateLimited: false, saved: {} as { blocked?: boolean; line?: string }, row: {} as Partial<Live>, timer: undefined as ReturnType<typeof setTimeout> | undefined };
 	const cap = (s: string) => s.slice(0, LIVE_TEXT);
 	/** The session's own usage as omp counts it, read when the file is written. Unknown stays absent: no tokens, no price (cost 0 with tokens) or a failing read give no field. */
 	// shortcut: tokens include nested sync spawns' tokens (omp has no per-nested token split; cost excludes them); upgrade if omp adds one.
@@ -4622,7 +4624,24 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		recordLive(ctx, 0, { done: tasks.filter(t => t?.status === "completed").length, total: tasks.length, current: typeof current === "string" ? cap(current) : undefined });
 	});
 	// An assistant message ended: the throttled write carries the usage and moves `at`. The turn's end writes at once so the final figure lands.
-	pi.on("message_end", (e, ctx) => void (asObj(asObj(e).message).role === "assistant" && recordLive(ctx, 0, {})));
+	// A sub's 429 with a retry-after of 15 min or more shows as a block (the session stays busy, so the clock would count the wait); the next reply that is not an error clears only that block, never one set with `signal`.
+	pi.on("message_end", (e, ctx) => {
+		const m = asObj(asObj(e).message);
+		if (m.role !== "assistant") return;
+		const err = m.stopReason === "error";
+		const msg = typeof m.errorMessage === "string" ? m.errorMessage : "";
+		const ms = Number(/retry-after-ms=(\d+)/.exec(msg)?.[1]);
+		if (err && (m.errorStatus === 429 || msg.includes("rate_limit")) && ms >= RATE_LIMIT_BLOCK_MS) {
+			// shortcut: a block the agent set with signal stands until another signal; the 429 does not replace it.
+			if (mine.row.blocked && !mine.rateLimited) return void recordLive(ctx, 0, {});
+			if (!mine.rateLimited) mine.saved = { blocked: mine.row.blocked, line: mine.row.line };
+			mine.rateLimited = true;
+			recordLive(ctx, 0, { blocked: true, line: `provider rate limit (429): retry in ${Math.ceil(ms / 60_000)} min` }, true);
+		} else if (!err && mine.rateLimited) {
+			mine.rateLimited = false;
+			recordLive(ctx, 0, mine.saved, true);
+		} else recordLive(ctx, 0, {});
+	});
 	pi.on("agent_end", (_e, ctx) => void recordLive(ctx, 0, {}, true));
 	// A parked child writes its last figure now (this clears the pending timer), whether or not one was pending.
 	pi.on("session_shutdown", (_e, ctx) => {
