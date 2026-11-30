@@ -1,3 +1,9 @@
+## [0.2.86] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Read wrapper options by getopt in the remote rule
+- *(guard)* List env -a/-L/-U and xargs -J/-R as value options
 ## [0.2.85] - 2026-11-30
 
 ### 🐛 Bug Fixes
