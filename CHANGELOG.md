@@ -1,3 +1,8 @@
+## [0.2.99] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Refuse an unnamed builder while squads are declared
 ## [0.2.98] - 2026-11-30
 
 ### 📚 Documentation
