@@ -1,3 +1,11 @@
+## [0.2.85] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(tui-shot)* Ponytail-notice checks the screen per omp version
+- *(tui-shot)* A SKIP never fails --all; ponytail must load
+- *(extension)* Fall back to the newest sibling install after an upgrade
+- *(extension)* Warn and name the sibling skill in /strategium after an upgrade
 ## [0.2.84] - 2026-11-30
 
 ### 🚀 Features
