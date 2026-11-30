@@ -1,3 +1,13 @@
+## [0.2.89] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(extension)* Show a long provider rate limit as a blocked agent
+- *(extension)* Keep a rate-limited agent out of the stall rule; refresh its wait
+
+### 🧪 Testing
+
+- *(extension)* Pin that a 429 without retry-after keeps the rate-limit block
 ## [0.2.88] - 2026-11-30
 
 ### 🐛 Bug Fixes
