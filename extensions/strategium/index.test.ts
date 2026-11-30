@@ -7191,6 +7191,50 @@ describe("cockpit", () => {
 					c.fire("message_end", ok);
 					expect(readLive(s)).toMatchObject({ blocked: true, line: "need the API shape" });
 				});
+
+				test("a non-rate-limit error with a long retry-after does not block", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", { message: { role: "assistant", stopReason: "error", errorStatus: 529, errorMessage: "overloaded retry-after-ms=1200000" } });
+					expect(readLive(s).blocked).toBeUndefined();
+				});
+
+				test("a later short 429 does not clear the rate-limit block", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(20 * MIN));
+					c.fire("message_end", limited(5 * MIN));
+					expect(readLive(s).blocked).toBe(true);
+					c.fire("message_end", ok);
+					expect(readLive(s).blocked).toBeUndefined();
+				});
+
+				test("a signal block set after a 429 is kept by the next good reply", async () => {
+					const { s, c } = await blockedChild();
+					c.fire("message_end", limited(20 * MIN));
+					await c.call({ action: "signal", blocked: true, line: "need X" });
+					c.fire("message_end", ok);
+					expect(readLive(s)).toMatchObject({ blocked: true, line: "need X" });
+				});
+
+				test("a later 429 during the block refreshes the minutes and still restores the saved line", async () => {
+					const { s, c } = await blockedChild();
+					await c.call({ action: "signal", line: "writing tests" });
+					c.fire("message_end", limited(40 * MIN));
+					c.fire("message_end", limited(25 * MIN));
+					expect(readLive(s).line).toBe("provider rate limit (429): retry in 25 min");
+					c.fire("message_end", limited(5 * MIN));
+					expect(readLive(s).line).toBe("provider rate limit (429): retry in 5 min");
+					c.fire("message_end", ok);
+					expect(readLive(s).line).toBe("writing tests");
+				});
+
+				test("a rate-limited row idle past the stall threshold is not stalled", async () => {
+					const { s, ui, c } = await blockedChild();
+					c.fire("message_end", limited(2 * 60 * MIN));
+					at(6 * MIN);
+					const t = top(await peek(s, ui));
+					expect(t).toContain("blocked · ");
+					expect(t).not.toContain("stalled");
+				});
 			});
 
 			test("a blocked row with a tool call in flight is not stalled", async () => {

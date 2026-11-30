@@ -2778,6 +2778,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			}
 			// The idle period starts at the last tool call; an agent with no live row has nothing to count from (it may be an eval spawn or another process), so it is never stalled.
 			const start = row?.at ?? 0;
+			// A rate-limited row is waiting on the provider, not hung.
+			if (row?.blocked && row.line?.startsWith("provider rate limit (429)")) continue;
 			if (!start || row?.busy || now - start < STALL_MS || job.stalled === start) continue;
 			job.stalled = start;
 			log(run.key, job.who, `stalled ${Math.floor((now - start) / 60_000)}m`, "warn", id);
@@ -3625,8 +3627,9 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 							return text("ERROR signal takes pct 0-100, eta_min 0-10080, line text, blocked true or false");
 						if (blocked && !cap(oneLine(line))) return text("ERROR signal blocked: true needs a non-empty line saying what you wait for: the Captain reads it in the alarm");
 						// A change of blocked is written at once: the Captain must not wait for the 1 s throttle to hear it.
+						const wasLimited = mine.rateLimited;
 						mine.rateLimited = false;
-						const ok = recordLive(ctx, 0, { pct, eta_min, line: cap(oneLine(line)) || undefined, blocked: blocked || undefined }, !!blocked !== mine.wroteBlocked);
+						const ok = recordLive(ctx, 0, { pct, eta_min, line: cap(oneLine(line)) || undefined, blocked: blocked || undefined }, wasLimited || !!blocked !== mine.wroteBlocked);
 						return text(ok ? "SIGNAL ok" : "SIGNAL ignored (no Strategium run)");
 					}
 				}
@@ -4631,7 +4634,10 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		const err = m.stopReason === "error";
 		const msg = typeof m.errorMessage === "string" ? m.errorMessage : "";
 		const ms = Number(/retry-after-ms=(\d+)/.exec(msg)?.[1]);
-		if (err && (m.errorStatus === 429 || msg.includes("rate_limit")) && ms >= RATE_LIMIT_BLOCK_MS) {
+		const limited = err && (m.errorStatus === 429 || msg.includes("rate_limit"));
+		// A later 429 inside the block only refreshes the minutes: the saved row stays.
+		if (limited && mine.rateLimited && ms >= 0) recordLive(ctx, 0, { blocked: true, line: `provider rate limit (429): retry in ${Math.ceil(ms / 60_000)} min` }, true);
+		else if (limited && ms >= RATE_LIMIT_BLOCK_MS) {
 			// shortcut: a block the agent set with signal stands until another signal; the 429 does not replace it.
 			if (mine.row.blocked && !mine.rateLimited) return void recordLive(ctx, 0, {});
 			if (!mine.rateLimited) mine.saved = { blocked: mine.row.blocked, line: mine.row.line };
