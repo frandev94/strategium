@@ -23,6 +23,9 @@ From `strategium` `repo` (it arms the guard):
 - Bash file writes are blocked (`rm`, `rmdir`, `mv`, `cp`, `touch`, `truncate`, `tee`, `ln`, `sed -i`, `perl -i`, destructive git, redirects). A redirect passes only into `$TEMP`, `$TMP`, `$TMPDIR`, `%TEMP%`, `/tmp/`, `local://`, `out://`, `/dev/null` or a file descriptor.
 - `battle-brother` is refused until `strategium` `slices` has declared the squads.
 
+From `begin`, with or without `repo`:
+- Remote access is refused: `ssh`, `scp`, `sftp`, `rsync` with a `host:path` or `rsync://` operand, `ansible` and `ansible-playbook` without `--check` in bash, and `ssh://` paths in `read`, `write`, `edit`, `grep` and `find`. Agents reach only the hosts declared with `strategium` `targets`; you also reach the hosts the user granted with `strategium` `apply`. It is a pattern list: it stops slips, not a workaround.
+
 With names on (`/strategium-config names on`; `strategium` `status` shows `NAMES on`), from `begin`:
 - A `task` item for a roster agent is refused when its `name` is missing, was not handed out by `strategium name`, was handed out for another agent, has already spawned, or repeats another item of the same call.
 - An eval spawn of a roster agent is refused the same way, through its `label`.

@@ -3089,6 +3089,141 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 	});
 });
 
+// Remote access (#23): the Captain needs an Apply grant, agents a declared target; ssh:// paths count too.
+describe("remote access guard (#23)", () => {
+	type Verdict = { block?: true; reason?: string } | undefined;
+	async function run(repo = true) {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1" });
+		if (repo) await s.call({ action: "repo", repo: s.dir });
+		const sub = { ...s.ctx, agent: { kind: "sub", id: "A1" } };
+		const tool = (toolName: string, input: unknown, ctx: unknown = s.ctx) => s.handlers.tool_call[0]({ toolName, input }, ctx) as Verdict;
+		const runFile = join(s.dir, "runs", "sess-0001.json");
+		return { s, tool, sub, runFile };
+	}
+	const ssh = { command: "ssh -p 22 Prod.Example uptime" };
+
+	test("the Captain is refused before the Apply grant and allowed after it, for that host only", async () => {
+		const { s, tool } = await run();
+		expect(tool("bash", ssh)?.reason).toContain("strategium action apply");
+		expect(await s.call({ action: "apply", hosts: ["prod.example"] })).toBe("APPLY prod.example");
+		expect(tool("bash", ssh)).toBeUndefined();
+		expect(tool("bash", { command: "scp ./a other:/b" })?.reason).toContain("other");
+		expect(tool("bash", { command: "ssh other" })?.block).toBe(true);
+		// a second grant adds; an empty list clears
+		expect(await s.call({ action: "apply", hosts: ["other"] })).toBe("APPLY prod.example, other");
+		expect(tool("bash", { command: "ssh other" })).toBeUndefined();
+		expect(await s.call({ action: "apply", hosts: [] })).toBe("APPLY none");
+		expect(tool("bash", ssh)?.block).toBe(true);
+	});
+
+	test("the Captain is refused without a repo too, and local bash is untouched", async () => {
+		const { tool } = await run(false);
+		expect(tool("bash", ssh)?.block).toBe(true);
+		expect(tool("bash", { command: "git status" })).toBeUndefined();
+	});
+
+	test("ssh:// in read, write, edit, grep and find is refused for the Captain until granted", async () => {
+		const { s, tool } = await run();
+		const calls: [string, unknown][] = [
+			["read", { path: "ssh://prod/etc/hosts" }], ["write", { path: "ssh://prod/x", content: "c" }], ["edit", { input: "[ssh://prod/x#1A2B]\nPUT 1.=1:\n+x" }],
+			["grep", { path: "ssh://prod/var/log", pattern: "x" }], ["find", { path: "ssh://prod/srv", query: "x" }],
+		];
+		for (const [name, input] of calls) expect(tool(name, input)?.reason).toContain("prod");
+		await s.call({ action: "apply", hosts: ["prod"] });
+		for (const [name, input] of calls) expect(tool(name, input)).toBeUndefined();
+		expect(tool("read", { path: "ssh://elsewhere/x" })?.block).toBe(true);
+	});
+
+	test("a declared target is allowed to the Captain and an agent; targets replace, [] clears", async () => {
+		const { s, tool, sub } = await run();
+		expect(await s.call({ action: "targets", hosts: ["throwaway-1", " throwaway-2 "] })).toBe("TARGETS throwaway-1, throwaway-2");
+		expect(tool("bash", { command: "ssh throwaway-2 id" })).toBeUndefined();
+		expect(tool("bash", { command: "ssh throwaway-2 id" }, sub)).toBeUndefined();
+		expect(await s.call({ action: "targets", hosts: ["throwaway-1"] })).toBe("TARGETS throwaway-1");
+		expect(tool("bash", { command: "ssh throwaway-2 id" }, sub)?.reason).toContain("strategium action targets");
+		expect(await s.call({ action: "targets", hosts: [] })).toBe("TARGETS none");
+		expect(tool("bash", { command: "ssh throwaway-1" }, sub)?.block).toBe(true);
+	});
+
+	test("an agent of the Captain's process is refused remote access unless the host is a target; an Apply grant does not help it", async () => {
+		const { s, tool, sub } = await run();
+		expect(tool("bash", ssh, sub)?.reason).toContain("strategium action targets");
+		expect(tool("read", { path: "ssh://prod.example/x" }, sub)?.block).toBe(true);
+		expect(tool("write", { path: "ssh://prod.example/x", content: "c" }, sub)?.block).toBe(true);
+		expect(tool("grep", { path: "ssh://prod.example/x", pattern: "x" }, sub)?.block).toBe(true);
+		await s.call({ action: "apply", hosts: ["prod.example"] });
+		expect(tool("bash", ssh, sub)?.block).toBe(true);
+		await s.call({ action: "targets", hosts: ["prod.example"] });
+		expect(tool("bash", ssh, sub)).toBeUndefined();
+		expect(tool("read", { path: "ssh://prod.example/x" }, sub)).toBeUndefined();
+	});
+
+	test("everything else stays as it was for an agent: runners, writes and spawns are not judged", async () => {
+		const { tool, sub } = await run();
+		for (const [name, input] of [["bash", { command: "bun test" }], ["bash", { command: "rm f" }], ["write", { path: "a.ts", content: "x" }], ["task", { tasks: [{ agent: "scout" }] }], ["read", { path: "ssh://" }]] as const)
+			expect(tool(name, input, sub)).toBeUndefined();
+	});
+
+	test("an agent is not judged by a run of another process or a run that is gone", async () => {
+		const { tool, sub, runFile } = await run();
+		const run0 = JSON.parse(readFileSync(runFile, "utf8"));
+		expect(run0.pid).toBe(process.pid);
+		writeFileSync(runFile, JSON.stringify({ ...run0, pid: process.pid + 1 }));
+		expect(tool("bash", ssh, sub)).toBeUndefined();
+		rmSync(runFile);
+		expect(tool("bash", ssh, sub)).toBeUndefined();
+	});
+
+	test("two runs in one process: either one refusing refuses the agent", async () => {
+		const a = await run();
+		const b = setup("sess-0002", a.s.dir);
+		await b.call({ action: "begin", key: "K-2" });
+		await b.call({ action: "targets", hosts: ["prod.example"] });
+		// run 2 declares the host, run 1 does not
+		expect(a.tool("bash", ssh, a.sub)?.block).toBe(true);
+		await a.s.call({ action: "targets", hosts: ["prod.example"] });
+		expect(a.tool("bash", ssh, a.sub)).toBeUndefined();
+	});
+
+	test("with no run nothing is refused", () => {
+		const s = setup();
+		const ctx = { ...s.ctx, agent: { kind: "sub", id: "A1" } };
+		for (const c of [s.ctx, ctx]) expect(s.handlers.tool_call[0]({ toolName: "bash", input: ssh }, c)).toBeUndefined();
+	});
+
+	test("status shows the targets and the Apply grant; bad input is refused", async () => {
+		const { s } = await run();
+		expect(await s.call({ action: "status" })).not.toContain("TARGETS");
+		await s.call({ action: "targets", hosts: ["t1"] });
+		await s.call({ action: "apply", hosts: ["prod"] });
+		const status = await s.call({ action: "status" });
+		expect(status).toContain("TARGETS t1");
+		expect(status).toContain("APPLY prod");
+		for (const action of ["targets", "apply"]) {
+			expect(await s.call({ action })).toStartWith(`ERROR ${action} needs hosts`);
+			expect(await s.call({ action, hosts: ["a b"] })).toStartWith(`ERROR ${action} needs hosts`);
+			expect(await s.call({ action, hosts: [""] })).toStartWith(`ERROR ${action} needs hosts`);
+		}
+		expect(await s.call({ action: "targets", hosts: ["t1"] })).toBe("TARGETS t1");
+	});
+
+	test("no run: targets and apply say so", async () => {
+		const s = setup();
+		expect(await s.call({ action: "targets", hosts: ["h"] })).toBe("ERROR no active run in this session");
+		expect(await s.call({ action: "apply", hosts: ["h"] })).toBe("ERROR no active run in this session");
+	});
+
+	test("the grants survive a restart of the session with the run", async () => {
+		const { s } = await run();
+		await s.call({ action: "targets", hosts: ["t1"] });
+		await s.call({ action: "apply", hosts: ["prod"] });
+		const again = setup("sess-0001", s.dir);
+		expect(await again.call({ action: "status" })).toContain("TARGETS t1");
+		expect(again.handlers.tool_call[0]({ toolName: "bash", input: { command: "ssh prod" } }, again.ctx)).toBeUndefined();
+	});
+});
+
 describe("the archmagos setting", () => {
 	const runOf = (dir: string) => JSON.parse(readFileSync(join(dir, "runs", "sess-0001.json"), "utf8"));
 
