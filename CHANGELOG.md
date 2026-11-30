@@ -1,3 +1,8 @@
+## [0.2.83] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(theatre)* Accept legacy strategium-<name> theatres
 ## [0.2.82] - 2026-11-30
 
 ### 🚀 Features
