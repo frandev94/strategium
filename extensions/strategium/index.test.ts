@@ -3137,12 +3137,83 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 		expect(two.tool("task", { agent: "scout", task: "x" })).toBeUndefined();
 	});
 
-	test("declaring the squads again resets the launch", async () => {
+	test("declaring the squads again resets the launch when no squad has spawned", async () => {
 		const { s, tool } = await run(disjoint);
 		expect(tool("task", brothers(2))).toBeUndefined();
 		expect(tool("task", brothers(1))).toBeUndefined();
 		await s.call({ action: "slices", slices: disjoint });
 		expect(tool("task", brothers(1))?.block).toBe(true);
+	});
+
+	describe("re-declaring the squads after the wave (#249)", () => {
+		const launchWave = (r: { tool: (n: string, i: unknown) => Verdict; s: { handlers: Record<string, ((e: unknown, c: unknown) => unknown)[]>; ctx: unknown } }) => {
+			expect(r.tool("task", brothers(2))).toBeUndefined();
+			for (const id of ["S1", "S2"]) r.s.handlers.before_subagent_spawn[0]({ agent: "battle-brother", spawnKey: id }, r.s.ctx);
+		};
+
+		test("keeps launched: one remaining squad is not refused", async () => {
+			const r = await run(disjoint);
+			launchWave(r);
+			await r.s.call({ action: "slices", slices: [{ ...disjoint[0], files: ["a.ts", "c.ts"] }, disjoint[1]] });
+			expect(r.tool("task", brothers(1))).toBeUndefined();
+		});
+
+		test("the issue's case: a sequential penance squad P1 alone is not refused", async () => {
+			const r = await run(disjoint);
+			launchWave(r);
+			await r.s.call({ action: "slices", slices: [{ ...disjoint[0], files: ["a.ts", "c.ts"] }, disjoint[1], { id: "P1", parallel: false, files: ["d.ts"] }] });
+			expect(r.tool("task", brothers(1))).toBeUndefined();
+		});
+
+		test("a sequential penance squad P1 keeps the wave launched for Vox Silence", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1", vox_silence: true });
+			await s.call({ action: "repo", repo: s.dir });
+			await s.call({ action: "slices", slices: disjoint });
+			const tool = (toolName: string, input: unknown) => s.handlers.tool_call[0]({ toolName, input }, s.ctx) as Verdict;
+			expect(tool("task", brothers(2))).toBeUndefined();
+			for (const id of ["S1", "S2"]) s.handlers.before_subagent_spawn[0]({ agent: "battle-brother", spawnKey: id }, s.ctx);
+			await s.call({ action: "slices", slices: [...disjoint, { id: "P1", parallel: false, files: ["d.ts"] }] });
+			const move = "gh project item-edit --id I --project-id P --field-id F --single-select-option-id O";
+			expect(tool("bash", { command: move })?.reason).toContain("Vox Silence");
+			expect(tool("task", brothers(1))).toBeUndefined();
+		});
+
+		test("a parallel penance P1 after the wave is not refused", async () => {
+			const r = await run(disjoint);
+			launchWave(r);
+			await r.s.call({ action: "slices", slices: [...disjoint, { id: "P1", parallel: true, files: ["d.ts"] }] });
+			expect(r.tool("task", brothers(1))).toBeUndefined();
+		});
+
+		test("squad ids named like Object.prototype members are never-spawned: a new wave still needs one call", async () => {
+			const r = await run(disjoint);
+			launchWave(r);
+			await r.s.call({ action: "slices", slices: [{ id: "constructor", parallel: true, files: ["c.ts"] }, { id: "toString", parallel: true, files: ["d.ts"] }] });
+			expect(r.tool("task", brothers(1))?.reason).toContain("launch every parallel squad (constructor, toString) in one task call");
+		});
+
+		test("a new never-spawned parallel pair still needs one call", async () => {
+			const r = await run(disjoint);
+			launchWave(r);
+			await r.s.call({ action: "slices", slices: [...disjoint, { id: "S3", parallel: true, files: ["c.ts"] }, { id: "S4", parallel: true, files: ["d.ts"] }] });
+			expect(r.tool("task", brothers(1))?.reason).toContain("launch every parallel squad (S3, S4) in one task call");
+		});
+
+		test("Vox Silence still counts the builders as launched after a re-declaration", async () => {
+			const s = setup();
+			await s.call({ action: "begin", key: "K-1", vox_silence: true });
+			await s.call({ action: "repo", repo: s.dir });
+			await s.call({ action: "slices", slices: disjoint });
+			const tool = (toolName: string, input: unknown) => s.handlers.tool_call[0]({ toolName, input }, s.ctx) as Verdict;
+			expect(tool("task", brothers(2))).toBeUndefined();
+			const sp = (id: string) => s.handlers.before_subagent_spawn[0]({ agent: "battle-brother", spawnKey: id }, s.ctx);
+			sp("S1");
+			sp("S2");
+			await s.call({ action: "slices", slices: disjoint });
+			const move = "gh project item-edit --id I --project-id P --field-id F --single-select-option-id O";
+			expect(tool("bash", { command: move })?.reason).toContain("Vox Silence");
+		});
 	});
 
 	test("a battle-brother spawn passes while the run has no repo, and agent names are normalised", async () => {

@@ -3567,7 +3567,9 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						const live = slices.filter(s => !stopped.some(d => d.id === s.id));
 						const at = lines.length;
 						lines.push(`SQUADS ${live.map(s => s.id + (s.parallel || s.tier || foreign(run, s) ? ` (${[foreign(run, s) && `key ${s.key}`, s.parallel && "parallel", s.tier].filter(Boolean).join(", ")})` : "")).join(", ") || "none"}`);
-						let next: Run = { ...run, slices: live, launched: undefined };
+						// A wave that already went out stays launched, unless the new list holds a parallel squad that never spawned: that wave needs its one call.
+						const unspawned = live.some(s => s.parallel && !(run.builds && Object.hasOwn(run.builds, s.id)));
+						let next: Run = { ...run, slices: live, launched: run.launched && !unspawned ? true : undefined };
 						// The todo follows the squads: what changed since the last announcement. A stopped squad keeps its (done) item.
 						// `announced` holds the literal items appended, so rm names exactly them.
 						const told = run.announced ?? {};
@@ -4445,7 +4447,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 				starting.push(slice);
 			}
 			if (n > 0 && !run.launched) {
-				const par = run.slices!.filter(s => s.parallel).map(s => s.id);
+				const par = run.slices!.filter(s => s.parallel && !(run.builds && Object.hasOwn(run.builds, s.id))).map(s => s.id);
 				if (par.length >= 2 && n < par.length)
 					return { block: true, reason: `Strategium: launch every parallel squad (${par.join(", ")}) in one task call; this call has ${n} battle-brother(s).` };
 				writeRun({ ...run, launched: true });
