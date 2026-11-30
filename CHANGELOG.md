@@ -1,3 +1,8 @@
+## [0.2.97] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(extension)* Name the sibling install for the main skill in the kickoff
 ## [0.2.96] - 2026-11-30
 
 ### 🐛 Bug Fixes
