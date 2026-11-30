@@ -229,21 +229,44 @@ function frontmatter(text: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>`, then (deprecated, with a warning) a user's old `strategium-<name>`; a user skill needs a description, as omp requires. `none` has no skill. Either prefix may be spelled out. */
-function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?: string; error?: string; warn?: string } {
+/**
+ * When an upgrade in another session removed our own install, the newest sibling `strategium___strategium___<semver>` that holds `rel`
+ * (versions compare per dotted part); undefined when ours still has it or no sibling does. `own` is the path our install serves, `pluginRoot` our install dir, `rel` the path inside any install.
+ */
+function newestSibling(own: string, pluginRoot: string, rel: string): { file: string; ver: string } | undefined {
+	if (existsSync(own)) return undefined;
+	let best: { file: string; ver: string; parts: number[] } | undefined;
+	try {
+		for (const d of readdirSync(path.dirname(pluginRoot))) {
+			const ver = d.match(/^strategium___strategium___(\d+(?:\.\d+)*)$/)?.[1];
+			const file = path.join(path.dirname(pluginRoot), d, rel);
+			if (!ver || !existsSync(file)) continue;
+			const parts = ver.split(".").map(Number);
+			const cmp = best ? parts.reduce((c, n, i) => c || n - (best!.parts[i] ?? 0), 0) || parts.length - best.parts.length : 1;
+			if (cmp > 0) best = { file, ver, parts };
+		}
+	} catch {
+		// No readable cache: today's behaviour.
+	}
+	return best;
+}
+
+/** The skill a theatre name loads: the plugin's `strategium-<name>` first, then a user's `theatre-<name>`, then (deprecated, with a warning) a user's old `strategium-<name>`; a user skill needs a description, as omp requires. `none` has no skill. Either prefix may be spelled out. `upgraded` is the version of the sibling install that served a plugin skill. */
+function resolveTheatre(raw: string, roots: SkillRoots): { name: string; skill?: string; error?: string; warn?: string; upgraded?: string; read?: string } {
+	const sibling = newestSibling(roots.plugin, path.dirname(roots.plugin), "skills");
 	const name = raw.replace(/^(?:strategium|theatre)-/, "");
 	// The name becomes a path: only a lower-case slug gets that far.
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return { name, error: `ERROR bad theatre name ${JSON.stringify(raw)}: letters, digits and - only` };
 	if (name === "none") return { name };
 	const tries: [string, string][] = [
-		[`strategium-${name}`, roots.plugin],
+		[`strategium-${name}`, sibling ? sibling.file : roots.plugin],
 		...[`theatre-${name}`, `strategium-${name}`].flatMap(skill => roots.user.map((r): [string, string] => [skill, r])),
 	];
 	for (const [i, [skill, root]] of tries.entries()) {
 		const file = path.join(root, skill, "SKILL.md");
 		const text = readSkill(file);
 		if (text === undefined) continue;
-		if (i === 0) return { name, skill };
+		if (i === 0) return { name, skill, ...(sibling && { upgraded: sibling.ver, read: file }) };
 		const front = frontmatter(text);
 		if (typeof front?.description !== "string" || !front.description.trim()) continue;
 		const declared = typeof front.name === "string" && front.name.trim() ? front.name.trim() : skill;
@@ -1022,9 +1045,6 @@ function report(date?: string): string {
 /** The slice of `Bun.spawn` the alarm uses; tests pass a spy as the factory's second argument. */
 type Spawn = (o: { cmd: string[]; env: Record<string, string>; stdout: "ignore"; stderr: "ignore" }) => { exited: Promise<number>; unref(): void };
 
-// The bundled vox, resolved from this file so a plugin upgrade moves the path with the code.
-const VOX = path.join(import.meta.dir, "../../alarm/vox.ts");
-
 /**
  * Run the bundled vox (`alarm/vox.ts`, with the current bun) with the level in STRATEGIUM_P, STRATEGIUM_SOUND=1|0,
  * STRATEGIUM_VOLUME when the user set one and, only when toasts are on, a desktop-notification text in STRATEGIUM_MSG.
@@ -1032,10 +1052,10 @@ const VOX = path.join(import.meta.dir, "../../alarm/vox.ts");
  * "idle" when the clock pauses after idle minutes, "done" when a seal is granted.
  * Returns the reason when the alarm could not be started, so it is not a silent no-sound; `onFail` gets a non-zero exit code later.
  */
-function signal(spawn: Spawn, level: string, msg: string | undefined, sound: boolean, volume?: number, onFail?: (code: number) => void): string | undefined {
+function signal(spawn: Spawn, vox: string, level: string, msg: string | undefined, sound: boolean, volume?: number, onFail?: (code: number) => void): string | undefined {
 	try {
 		const child = spawn({
-			cmd: [process.execPath, VOX],
+			cmd: [process.execPath, vox],
 			env: childEnv({
 				// omp.exe is a compiled Bun binary: without this it runs the omp CLI with vox.ts as a message.
 				BUN_BE_BUN: "1",
@@ -2410,6 +2430,20 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 	};
 	// The sessions already told that vox exited non-zero: one note each, not one per alarm.
 	const alarmWarned = new Set<string>();
+	// The upgrade note shows once per session, whichever of begin and the alarm meets the sibling install first.
+	let upgradeTold = false;
+	const upgradeLine = (ver?: string) => {
+		if (!ver || upgradeTold) return undefined;
+		upgradeTold = true;
+		return `WARN Strategium was upgraded to ${ver} in another session: restart omp to load its code`;
+	};
+	const voxFor = (ctx: SessionCtx) => {
+		const own = path.join(path.dirname(roots.plugin), "alarm", "vox.ts");
+		const sib = newestSibling(own, path.dirname(roots.plugin), path.join("alarm", "vox.ts"));
+		const line = upgradeLine(sib?.ver);
+		if (line) notify(ctx, line, "warning");
+		return sib?.file ?? own;
+	};
 	const alarmExit = (sid: string, ctx: SessionCtx) => (code: number) => {
 		if (alarmWarned.has(sid)) return;
 		alarmWarned.add(sid);
@@ -2420,7 +2454,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		// Vox Silence: no alarm of the run sounds, whatever the cause; the clock and the busy state are the callers' business. The end alert still passes: endRun has dropped the run file by then, and finish() asks for "done" itself.
 		if (readRun(sid)?.voxSilence) return undefined;
 		const ch = channels(sid);
-		return ch.length ? signal(spawn, level, ch.includes("toast") ? msg : undefined, ch.includes("sound"), volumeOf(sid), alarmExit(sid, ctx)) : undefined;
+		return ch.length ? signal(spawn, voxFor(ctx), level, ch.includes("toast") ? msg : undefined, ch.includes("sound"), volumeOf(sid), alarmExit(sid, ctx)) : undefined;
 	};
 
 	// The cockpit theme: /strategium-config cockpit-theme saves one in the state dir, which wins over STRATEGIUM_COCKPIT_THEME;
@@ -3170,7 +3204,8 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 						const t = resolveTheatre(params.theatre ?? "none", roots);
 						if (t.error) return text(t.error);
 						const begun = await beginRun(sid, params.key, t.name, params.booked, params.spent, params.takeover, params.archmagos, ctx, undefined, cleanVia(params.via), params.vox_silence);
-						return text(t.warn ? `${t.warn}\n${begun}` : begun);
+						const up = upgradeLine(t.upgraded);
+						return text([t.warn, up, t.read && `READ ${t.read} (skill:// still points at the removed install)`, begun].filter(Boolean).join("\n"));
 					}
 					case "repo": {
 						const run = ownRun(sid);
@@ -3828,7 +3863,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		if (conflict) notify(ctx, keyConflict(conflict.key, conflict.c), "warning");
 		// The preview plays the alarm at this volume even with notify or sound off: the user asked to hear it.
 		if (preview) {
-			const err = signal(spawn, "done", undefined, true, volumeOf(sid), alarmExit(sid, ctx));
+			const err = signal(spawn, voxFor(ctx), "done", undefined, true, volumeOf(sid), alarmExit(sid, ctx));
 			if (err) notify(ctx, `Strategium could not play the alarm preview: ${end(err)} Check the audio player.`, "warning");
 		}
 	});
