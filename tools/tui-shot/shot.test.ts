@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
+import { strategiumNoticeVisible, allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
 
 const cancelled = (rows: string[]) => askRows(rows).some(r => r.toLowerCase().includes("cancel"));
 test("askRows: the startup tip's 'cancels' above the ask is ignored", () => {
@@ -17,6 +17,12 @@ test("askRows: no marker scans every row", () => {
 	expect(askRows(["a", "b cancelled"])).toEqual(["a", "b cancelled"]);
 	expect(cancelled(["Tip: ⎋ cancels", "nothing"])).toBe(true);
 });
+test("strategiumNoticeVisible: needs its own row, not ponytail's", () => {
+	expect(strategiumNoticeVisible(["Strategium loaded with theatre none.", "Ponytail loaded: full"])).toBe(true);
+	expect(strategiumNoticeVisible(["Ponytail loaded: full"])).toBe(false);
+	expect(strategiumNoticeVisible(["Strategium loaded: x Ponytail loaded: full"])).toBe(false);
+});
+
 test("dialogShowsPick: omp 18 (both options) and 19 (counter) pass, a screen without Yes fails", () => {
 	expect(dialogShowsPick(["REPLAY: pick one", "◉ Yes", "○ No"])).toBe(true);
 	expect(dialogShowsPick(["REPLAY: pick one", "❯ ‹ Yes ›  1/2"])).toBe(true);
