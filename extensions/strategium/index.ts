@@ -2013,11 +2013,25 @@ const WRAP_VALUE_OPTS = new Map<string, Set<string>>(
 	Object.entries({ sudo: "-u -g -p -C -h -r -t -U -D -R -T -c -a", xargs: "-I -n -P -L -s -d -E -a -S -J -R", timeout: "-s -k", nice: "-n", time: "-f -o", env: "-u -C -S -P -a -L -U", watch: "-n -q", doas: "-u -C -a", stdbuf: "-i -o -e", setsid: "", nohup: "", exec: "-a", command: "" }).map(([k, v]) => [k, new Set(v.split(" ").filter(Boolean))]),
 );
 
-/** Does option word `w` take the next word as its value? Long: unless `--name=v` or `--`; short cluster (getopt): the first value letter, only when it ends the cluster. */
-function takesNext(w: string, opts: Set<string> | undefined): boolean {
+// Long options that take a value as the next word (`--opt v`); every other long option is valueless. getopt_long takes any unique prefix (--us = --user). Options whose value is optional (xargs --replace/--eof/--max-lines, watch --differences, env --*-signal) take one only as `--opt=v`, so they are not listed.
+const WRAP_LONG_VALUE = new Map<string, string[]>(
+	Object.entries({
+		sudo: "user group prompt close-from host role type other-user chdir chroot command-timeout login-class auth-type",
+		xargs: "max-args max-procs max-chars delimiter arg-file process-slot-var",
+		timeout: "signal kill-after", nice: "adjustment", time: "format output", stdbuf: "input output error",
+		env: "unset chdir split-string argv0", watch: "interval equexit shotsdir",
+	}).map(([k, v]) => [k, v.split(" ").map(n => "--" + n)]),
+);
+
+// Valueless long options that are a prefix of a value-taking name: getopt_long lets the exact match win.
+const WRAP_LONG_EXACT = new Map([["sudo", ["--login"]]]);
+
+/** Does option word `w` of `wrapper` take the next word as its value? Long: only a value-taking one, unless `--name=v` or `--`; short cluster (getopt): the first value letter, only when it ends the cluster. An unlisted wrapper lets every option take one. */
+function takesNext(w: string, wrapper: string): boolean {
+	const opts = WRAP_VALUE_OPTS.get(wrapper);
 	if (!opts) return true;
 	if (w === "--") return false;
-	if (w.startsWith("--")) return !w.includes("=");
+	if (w.startsWith("--")) return !w.includes("=") && !WRAP_LONG_EXACT.get(wrapper)?.includes(w) && !!WRAP_LONG_VALUE.get(wrapper)?.some(n => n.startsWith(w));
 	const k = [...w.slice(1)].findIndex(c => opts.has("-" + c));
 	return k >= 0 && k === w.length - 2;
 }
@@ -2040,7 +2054,7 @@ function voxHead(words: string[], isHead: (base: string) => boolean, strict = fa
 		else if (strict) {
 			if (words[i].startsWith("-")) {
 				if (wrapper === "command" && /^-[vV]$/.test(words[i])) return -1; // only looks the name up
-				value = takesNext(words[i], WRAP_VALUE_OPTS.get(wrapper));
+				value = takesNext(words[i], wrapper);
 			} else if (value) value = false;
 			else if (!/^[\d.]+[smhd]?$/.test(words[i])) return -1;
 		}
@@ -2194,12 +2208,6 @@ function commandTargets(word: string, words: string[]): Remote | undefined {
 	return hosts.length ? { via: word, targets: [...hosts, ...jumps].map(normHost) } : undefined;
 }
 
-// Long options of env/watch that take a value (as the next word when written without `=`); every other long option is valueless.
-const WRAP_LONG_VALUE = new Map([
-	["env", new Set(["--unset", "--chdir", "--argv0"])],
-	["watch", new Set(["--interval", "--equexit"])],
-]);
-
 /** The command string `env -S` splits or `watch` hands to sh -c, read from the wrapper at `at`; undefined when it has none. `next`: the word where its options end (the walk resumes there). */
 function wrapperScript(words: string[], at: number): { script?: string; next: number } {
 	const wrapper = voxBase(words[at]);
@@ -2215,14 +2223,13 @@ function wrapperScript(words: string[], at: number): { script?: string; next: nu
 			// env -S splits one string, the words after it are its arguments; getopt_long takes a unique prefix (--sp...)
 			if (name.length >= 3 && "--split-string".startsWith(name)) {
 				const attached = val.length > 0;
-				return { script: (attached ? [val.join("="), ...words.slice(k + 1)] : words.slice(k + 1)).join(" "), next: words.length };
+				// env's own options open the string (-S '-i ssh h'): read it as an env command
+				return { script: "env " + (attached ? [val.join("="), ...words.slice(k + 1)] : words.slice(k + 1)).join(" "), next: words.length };
 			}
 			const c = w.startsWith("--") ? -1 : [...w.slice(1)].findIndex(ch => opts?.has("-" + ch));
-			if (c >= 0 && w[c + 1] === "S") return { script: (w.length > c + 2 ? [w.slice(c + 2), ...words.slice(k + 1)] : words.slice(k + 1)).join(" "), next: words.length };
+			if (c >= 0 && w[c + 1] === "S") return { script: "env " + (w.length > c + 2 ? [w.slice(c + 2), ...words.slice(k + 1)] : words.slice(k + 1)).join(" "), next: words.length };
 		}
-		if (w.startsWith("--") && w !== "--") {
-			if (WRAP_LONG_VALUE.get(wrapper)?.has(w)) k++;
-		} else if (takesNext(w, opts)) k++;
+		if (takesNext(w, wrapper)) k++;
 	}
 	return { next: words.length };
 }
