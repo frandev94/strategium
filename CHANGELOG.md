@@ -1,3 +1,8 @@
+## [0.2.96] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Catch watch -s and pin two long-option readings
 ## [0.2.95] - 2026-11-30
 
 ### 🐛 Bug Fixes
