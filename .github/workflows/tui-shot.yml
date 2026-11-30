@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        omp: [pin, '19.3.0']
+        omp: [pin, '18.22.0']
         shard: [1, 2, 3]
     env:
       OMP: '${{ github.workspace }}\node_modules\.bin\omp.exe'
@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/tui-shot.log" ]; then
-            { echo "### omp ${{ matrix.omp }}, shard ${{ matrix.shard }}/3${{ matrix.omp != 'pin' && ' (KNOWN rows may pass here: omp 19 fixed the limit upstream)' || '' }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### omp ${{ matrix.omp }}, shard ${{ matrix.shard }}/3${{ matrix.omp == 'pin' && ' (KNOWN rows may pass here: omp 19 fixed the limit upstream)' || '' }}"; echo '```'; sed -n '/^scenario /,$p' "$RUNNER_TEMP/tui-shot.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: PNGs of the failing scenarios
         if: failure() && steps.replays.outcome == 'failure'

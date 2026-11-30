@@ -233,3 +233,6 @@ test("shardOf: shards are disjoint, cover every scenario and differ by at most t
 	}
 	expect(shardOf(names, 1, 3)).toEqual(shardOf(names, 1, 3));
 });
+test("SHARD_SECS and REPLAYS list the same scenarios (a new replay must get its timing; a removed one must lose it)", () => {
+	expect(Object.keys(SHARD_SECS).sort()).toEqual(Object.keys(REPLAYS).sort());
+});
