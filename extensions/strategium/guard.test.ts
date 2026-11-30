@@ -529,6 +529,24 @@ describe("remote access matcher (#23)", () => {
 	])("%j still reaches %j (#236)", (cmd, want) => expect(hosts(cmd)).toEqual(want));
 
 	test.each([
+		["env -S 'ssh h'", ["h"]], ["env --split-string='ssh h'", ["h"]], ["watch 'ssh h'", ["h"]], ["env -S'ssh h'", ["h"]], ["env --split-string 'ssh h'", ["h"]],
+		["sudo env -S 'ssh h'", ["h"]], ["watch -n 5 'ssh h'", ["h"]], ["watch ssh h", ["h"]], ["env -i -S 'ssh h'", ["h"]], ["env -S 'bash -c \"ssh h\"'", ["h"]],
+	])("%j reaches %j (#243)", (cmd, want) => expect(hosts(cmd)).toEqual(want));
+	test.each(["env -S 'grep ssh x'", "watch 'grep ssh log'", "env -S 'ls'", "watch -n 5 'grep ssh log'", "echo env -S 'ssh h'"])("%j stays local (#243)", cmd => expect(hosts(cmd)).toBeUndefined());
+
+	test.each([
+		["env -S 'ssh -p 22' h", ["h"]], ["env -S 'ssh -o A=B' h", ["h"]], ["env -S'ssh -p 22' h", ["h"]], ["env --split-string='ssh -p 22' h", ["h"]], ["env --split-string 'ssh -p 22' h", ["h"]],
+		["env A=1 watch 'ssh h'", ["h"]], ["env TERM=x watch -n 5 'ssh h'", ["h"]], ["env -i watch 'ssh h'", ["h"]], ["env env -S 'ssh h'", ["h"]], ["env -i env -S 'ssh h'", ["h"]],
+		["env sudo env -S 'ssh h'", ["h"]], ["nice env watch 'ssh h'", ["h"]], ["env --ignore-environment -S 'ssh h'", ["h"]], ["env --debug -S 'ssh h'", ["h"]],
+		["watch --color 'ssh h'", ["h"]], ["watch --differences 'ssh h'", ["h"]], ["watch --interval 5 'ssh h'", ["h"]], ["env --unset X -S 'ssh h'", ["h"]],
+		["env --split='ssh h'", ["h"]], ["env --sp 'ssh h'", ["h"]], ["env -iS 'ssh h'", ["h"]], ["env -- ssh h", ["h"]],
+		["env --default-signal -S 'ssh h'", ["h"]], ["env --ignore-signal -S 'ssh h'", ["h"]], ["env --s 'ssh h'", ["h"]], ["watch -q 3 'ssh h'", ["h"]],
+	])("%j reaches %j (#243 penance)", (cmd, want) => expect(hosts(cmd)).toEqual(want));
+	test.each([
+		`env -S 'env -S "env -S \\"env -S \\\\\\"ssh h\\\\\\"\\""'`, "env -S 'grep ssh x' h", "watch --interval 5 'grep ssh x'",
+	])("%j stays local (#243 penance)", cmd => expect(hosts(cmd)).toBeUndefined());
+
+	test.each([
 		"ls", "ssh", "ssh -V", "echo ssh host", 'echo "ssh h"', "grep ssh file", "# ssh h", "cat ~/.ssh/config", "git log --oneline", "ls ssh://h", "echo scp a hh:/b",
 		"rsync -a ./x ./y", "rsync -a C:/a D:/b", "rsync --exclude a:b ./x ./y", "scp ./a ./b", "scp ./a:b ./c", "scp C:\\a D:\\b",
 		"ansible-playbook --check -i prod site.yml", "ansible-playbook -C site.yml", "ansible all --syntax-check", "ansible --version", "ansible-playbook --list-hosts -i x p.yml",
@@ -604,6 +622,7 @@ describe("remote access matcher (#23)", () => {
 		["rsync options", "rsync -e ".repeat(8000)], ["ansible inventories", "ansible -i ".repeat(8000)], ["inventory list", "ansible -i " + "h,".repeat(20000)], ["heredoc openers", "<<x\n".repeat(12500)],
 		["heredoc bodies", "bash <<E\n" + "ssh h\n".repeat(20000)], ["substitutions", "$(".repeat(20000)], ["backticks", "`ssh h`".repeat(8000)], ["evals", "eval ".repeat(12000)], ["escapes", "\\a".repeat(20000)],
 		["ssh paths", "ssh://".repeat(15000)], ["continuations", "ssh \\\n".repeat(15000)], ["many commands", "ssh h\n".repeat(20000)],
+		["watch chain", "watch ".repeat(20000) + "ssh h"], ["watch env -S", "watch env -S ".repeat(5000) + "'ssh h'"], ["env then watch", "env ".repeat(20000) + "watch 'ssh h'"],
 	])("scans hostile %s in under 100 ms", (_n, cmd) => {
 		const t0 = performance.now();
 		remoteTargets("bash", { command: cmd });
