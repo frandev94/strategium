@@ -4447,6 +4447,19 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			// No builder may start on files an agent is already changing: one still running, or another in this call.
 			// A running squad is compared with its files as last declared.
 			const busy = Object.values(run.agents ?? {}).map(s => run.slices?.find(l => l.id === s.id) ?? s);
+			const par = n > 0 ? run.slices!.filter(s => s.parallel && !(run.builds && Object.hasOwn(run.builds, s.id))).map(s => s.id) : [];
+			if (par.length >= 2) {
+				const named = new Set<string>();
+				for (const item of items) {
+					const own = builtSlice(item, run);
+					if (own) named.add(own.id);
+					else if (isBuilderRole(agentName(String(item.agent ?? "task"))))
+						return { block: true, reason: 'Strategium: name the squad this battle-brother builds (item name or "build squad <id>" in its task).' };
+				}
+				const missing = !run.launched ? par.filter(id => !named.has(id)) : [];
+				if (missing.length)
+					return { block: true, reason: `Strategium: launch every parallel squad (${par.join(", ")}) in one task call; this call misses ${missing.join(", ")}.` };
+			}
 			const starting: Slice[] = [];
 			for (const item of items) {
 				const slice = builtSlice(item, run);
@@ -4467,12 +4480,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					};
 				starting.push(slice);
 			}
-			if (n > 0 && !run.launched) {
-				const par = run.slices!.filter(s => s.parallel && !(run.builds && Object.hasOwn(run.builds, s.id))).map(s => s.id);
-				if (par.length >= 2 && n < par.length)
-					return { block: true, reason: `Strategium: launch every parallel squad (${par.join(", ")}) in one task call; this call has ${n} battle-brother(s).` };
-				writeRun({ ...run, launched: true });
-			}
+			if (n > 0 && !run.launched) writeRun({ ...run, launched: true });
 		}
 		const targets = editTargets(name, asObj(e.input));
 		if (!targets.length) return;
