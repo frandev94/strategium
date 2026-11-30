@@ -1,3 +1,13 @@
+## [0.2.84] - 2026-11-30
+
+### 🚀 Features
+
+- *(skill)* Seal Apply per environment
+
+### 🐛 Bug Fixes
+
+- *(skill)* Apply steps the guard allows
+- *(skill)* Apply is recorded at the Apply seal
 ## [0.2.83] - 2026-11-30
 
 ### 🐛 Bug Fixes
