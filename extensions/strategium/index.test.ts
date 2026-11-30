@@ -7203,6 +7203,8 @@ describe("cockpit", () => {
 					c.fire("message_end", limited(20 * MIN));
 					c.fire("message_end", limited(5 * MIN));
 					expect(readLive(s).blocked).toBe(true);
+					c.fire("message_end", limited());
+					expect(readLive(s).blocked).toBe(true);
 					c.fire("message_end", ok);
 					expect(readLive(s).blocked).toBeUndefined();
 				});
