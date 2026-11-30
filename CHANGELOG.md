@@ -1,3 +1,8 @@
+## [0.2.93] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(guard)* Read wrapper long options and env -S leading options
 ## [0.2.92] - 2026-11-30
 
 ### 🐛 Bug Fixes
