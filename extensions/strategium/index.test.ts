@@ -3247,6 +3247,13 @@ describe("remote access guard (#23)", () => {
 		expect(await s.call({ action: "apply", hosts: ["prod"], env: "prod" })).toBe("APPLY prod");
 	});
 
+	test("apply refuses an env with a space inside, like hosts", async () => {
+		const { s } = await run();
+		seal(s, "[seal] Apply prod eu");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: " prod eu " })).toBe("ERROR apply needs env: one environment name without spaces");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: "prod eu" })).toBe("ERROR apply needs env: one environment name without spaces");
+	});
+
 	test("a glyph-form or numbered re-ask counts as the seal; the latest one decides", async () => {
 		const { s } = await run();
 		seal(s, "\u{f047a} seal · Apply prod");

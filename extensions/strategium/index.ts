@@ -3369,6 +3369,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 							if (run.voxSilence) return text("ERROR Apply is never granted under Vox Silence");
 							const env = params.env?.trim();
 							if (!env) return text("ERROR apply needs env: the environment of its [seal] Apply <env>");
+							if (/\s/.test(env)) return text("ERROR apply needs env: one environment name without spaces");
 							const seal = sealsFrom(run.phases ?? []).filter(s => s.id.replace(/ \(\d+\)$/, "") === `Apply ${env}`).at(-1);
 							if (!seal) return text(`ERROR no [seal] Apply ${env} in the todo`);
 							if (seal.state !== "granted") return text(`ERROR seal Apply ${env} is not granted: grant it first`);
