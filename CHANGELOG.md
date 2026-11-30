@@ -1,3 +1,12 @@
+## [0.2.88] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(tooling)* Check the repo's drive; a lone --replay SKIP exits 0
+
+### ⚙️ Miscellaneous Tasks
+
+- Pin omp 19.3 and keep an 18.22 leg
 ## [0.2.87] - 2026-11-30
 
 ### 🚀 Features
