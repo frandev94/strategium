@@ -2008,17 +2008,42 @@ function voxSubstitutions(t: string): string[] {
 	return out;
 }
 
+// Strict reading: the short options each wrapper gives a value to as the next word (others are valueless; attached values like -n5 are one word). A wrapper not listed (sshpass, winpty, wsl, shell keywords like if/then...) lets every option take one.
+const WRAP_VALUE_OPTS = new Map<string, Set<string>>(
+	Object.entries({ sudo: "-u -g -p -C -h -r -t -U -D -R -T -c -a", xargs: "-I -i -n -P -L -l -s -d -E -e -a -S", timeout: "-s -k", nice: "-n", time: "-f -o", env: "-u -C -S -P", watch: "-n", doas: "-u -C -a", stdbuf: "-i -o -e", setsid: "", nohup: "", exec: "-a", command: "" }).map(([k, v]) => [k, new Set(v.split(" ").filter(Boolean))]),
+);
+
+/** Does option word `w` take the next word as its value? Long: unless `--name=v` or `--`; short cluster (getopt): the first value letter, only when it ends the cluster. */
+function takesNext(w: string, opts: Set<string> | undefined): boolean {
+	if (!opts) return true;
+	if (w === "--") return false;
+	if (w.startsWith("--")) return !w.includes("=");
+	const k = [...w.slice(1)].findIndex(c => opts.has("-" + c));
+	return k >= 0 && k === w.length - 2;
+}
+
 /** Where a command's head word is: past assignments and, behind a wrapper (env, time, sudo...), past its options and values, up to a word `isHead` accepts. -1: none. */
 function voxHead(words: string[], isHead: (base: string) => boolean, strict = false): number {
 	let wrapped = false;
+	let wrapper = "";
+	let value = false; // strict: this word is the value of the previous option
 	for (let i = 0; i < words.length; i++) {
 		const b = voxBase(words[i]);
 		if (/^\w+=/.test(words[i])) continue;
 		if (isHead(b)) return i;
-		if (VOX_WRAP.has(b) || (strict && REMOTE_WRAP.has(b))) wrapped = true;
-		else if (!wrapped) return -1;
+		if (VOX_WRAP.has(b) || (strict && REMOTE_WRAP.has(b))) {
+			wrapped = true;
+			wrapper = b;
+			value = false;
+		} else if (!wrapped) return -1;
 		// strict: behind a wrapper only an option, its value or a number/duration may come before the command (`timeout 60 grep -rn ssh src` runs grep)
-		else if (strict && !words[i].startsWith("-") && !/^[\d.]+[smhd]?$/.test(words[i]) && !words[i - 1]?.startsWith("-")) return -1;
+		else if (strict) {
+			if (words[i].startsWith("-")) {
+				if (wrapper === "command" && /^-[vV]$/.test(words[i])) return -1; // only looks the name up
+				value = takesNext(words[i], WRAP_VALUE_OPTS.get(wrapper));
+			} else if (value) value = false;
+			else if (!/^[\d.]+[smhd]?$/.test(words[i])) return -1;
+		}
 	}
 	return -1;
 }
