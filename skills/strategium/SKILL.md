@@ -69,6 +69,8 @@ When the status says `VOX SILENCE on`, the user is away and the plugin refuses e
 
 The run's rules are plugin rules. At `begin` (Muster, Objective) read every `rule://` below, and read them again after a compaction or an omp restart. If `rule://<name>` does not resolve (a linked checkout), read it with bash (the read tool does not expand `$(...)`): `cat "$(realpath skill://strategium)/../../rules/<name>.md"`.
 
+If the kickoff named a `SKILL.md` path in backticks instead of `skill://strategium` (a plugin upgrade from another session), use that file's directory in place of `$(realpath skill://strategium)` in the `cat` command above.
+
 - `rule://strategium-captain`
 - `rule://strategium-rebuild`
 - `rule://strategium-todo`
@@ -80,7 +82,7 @@ The run's rules are plugin rules. At `begin` (Muster, Objective) read every `rul
 
 ## Todo and agents
 
-Build the run's todo with `todo.ts` (skeleton below; in omp plan mode add `--to Scriptorium`) and start the Objective task. Build every todo with `todo.ts` from this skill's directory: it tags each task with its agent, checks the agent names and the duplicates the todo tool would refuse, and owns the glyph table. Write the stations as unindented lines and their tasks indented below (`agent: text` or `[agent] text`), then pass each printed JSON line to `todo` as it is:
+Build the run's todo with `todo.ts` (skeleton below; in omp plan mode add `--to Scriptorium`) and start the Objective task. Build every todo with `todo.ts` from this skill's directory: it tags each task with its agent, checks the agent names and the duplicates the todo tool would refuse, and owns the glyph table. Write the stations as unindented lines and their tasks indented below (`agent: text` or `[agent] text`), then pass each printed JSON line to `todo` as it is. As in the Rules section, when the kickoff named a `SKILL.md` path instead of `skill://strategium`, use that file's directory in place of `$(realpath skill://strategium)` in the command below:
 
 ```bash
 bun "$(realpath skill://strategium)/todo.ts" <<'EOF'
