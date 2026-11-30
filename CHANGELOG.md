@@ -1,3 +1,8 @@
+## [0.2.94] - 2026-11-30
+
+### 🐛 Bug Fixes
+
+- *(extension)* Name the sibling install in resume and status after an upgrade
 ## [0.2.93] - 2026-11-30
 
 ### 🐛 Bug Fixes
