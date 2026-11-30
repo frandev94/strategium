@@ -1,3 +1,8 @@
+## [0.2.98] - 2026-11-30
+
+### 📚 Documentation
+
+- *(skills)* Use the sibling SKILL.md directory after an upgrade
 ## [0.2.97] - 2026-11-30
 
 ### 🐛 Bug Fixes
