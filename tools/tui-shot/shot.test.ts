@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { strategiumNoticeVisible, allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
+import { strategiumNoticeVisible, allExit, askRows, type Args, SERVO_SKULL_TEXT, servoSkullEnv, dialogShowsPick, namesEnv, parseArgs, replayExit, replayServoSkull, parseSnaps, rec, relicEnv, REPLAYS, sealGlyphCol, snapOf, type Row, Snap, replayLines, shardOf, SHARD_SECS, squadMarks, tableRow, TABLE_HEAD, totalLine, unifiedDiff } from "./shot";
 
 const cancelled = (rows: string[]) => askRows(rows).some(r => r.toLowerCase().includes("cancel"));
 test("askRows: the startup tip's 'cancels' above the ask is ignored", () => {
@@ -176,6 +176,13 @@ test("table rows pad to 24/6/5/6, add secs and tick columns, and --all ignores O
 	expect(totalLine(rows)).toBe("total 12.3s over 2 scenarios");
 	expect(allExit(rows)).toBe(0);
 	expect(allExit([...rows, ["capslock-altx", "R1", "KNOWN", "FAIL", "no cockpit", 1, 1]])).toBe(1);
+});
+
+test("a lone --replay exits 0 on PASS or SKIP and 1 otherwise", () => {
+	expect(replayExit("PASS")).toBe(0);
+	expect(replayExit("SKIP")).toBe(0);
+	expect(replayExit("FAIL")).toBe(1);
+	expect(replayExit("ERROR")).toBe(1);
 });
 
 test("replayLines: a pass is one line, a fail keeps its detail and the column-0 FAIL line", () => {
