@@ -3214,19 +3214,70 @@ describe("remote access guard (#23)", () => {
 		return { s, tool, sub, runFile };
 	}
 	const ssh = { command: "ssh -p 22 Prod.Example uptime" };
+	// The todo as the extension sees it: one Apply seal per env, in the given state.
+	const seal = (s: { handlers: Record<string, ((e: unknown, c: unknown) => unknown)[]>; ctx: unknown }, content: string, status = "completed") =>
+		s.handlers.tool_result.forEach(h => h({ toolName: "todo", isError: false, details: { phases: [{ name: "Extraction", tasks: [{ content, status }] }] } }, s.ctx));
 
 	test("the Captain is refused before the Apply grant and allowed after it, for that host only", async () => {
 		const { s, tool } = await run();
 		expect(tool("bash", ssh)?.reason).toContain("strategium action apply");
-		expect(await s.call({ action: "apply", hosts: ["prod.example"] })).toBe("APPLY prod.example");
+		seal(s, "[seal] Apply prod");
+		expect(await s.call({ action: "apply", hosts: ["prod.example"], env: "prod" })).toBe("APPLY prod.example");
 		expect(tool("bash", ssh)).toBeUndefined();
 		expect(tool("bash", { command: "scp ./a other:/b" })?.reason).toContain("other");
 		expect(tool("bash", { command: "ssh other" })?.block).toBe(true);
 		// a second grant adds; an empty list clears
-		expect(await s.call({ action: "apply", hosts: ["other"] })).toBe("APPLY prod.example, other");
+		expect(await s.call({ action: "apply", hosts: ["other"], env: "prod" })).toBe("APPLY prod.example, other");
 		expect(tool("bash", { command: "ssh other" })).toBeUndefined();
 		expect(await s.call({ action: "apply", hosts: [] })).toBe("APPLY none");
 		expect(tool("bash", ssh)?.block).toBe(true);
+	});
+
+	test("apply is refused until its [seal] Apply <env> is completed", async () => {
+		const { s, tool } = await run();
+		expect(await s.call({ action: "apply", hosts: ["prod"], env: "prod" })).toBe("ERROR no [seal] Apply prod in the todo");
+		seal(s, "[seal] Apply prod", "in_progress");
+		expect(await s.call({ action: "apply", hosts: ["prod"], env: "prod" })).toBe("ERROR seal Apply prod is not granted: grant it first");
+		seal(s, "[seal] Apply prod", "pending");
+		expect(await s.call({ action: "apply", hosts: ["prod"], env: "prod" })).toBe("ERROR seal Apply prod is not granted: grant it first");
+		expect(await s.call({ action: "apply", hosts: ["prod"], env: "staging" })).toBe("ERROR no [seal] Apply staging in the todo");
+		expect(await s.call({ action: "apply", hosts: ["prod"] })).toStartWith("ERROR apply needs env");
+		expect(tool("bash", { command: "ssh prod" })?.block).toBe(true);
+		seal(s, "[seal] Apply prod");
+		expect(await s.call({ action: "apply", hosts: ["prod"], env: "prod" })).toBe("APPLY prod");
+	});
+
+	test("apply refuses an env with a space inside, like hosts", async () => {
+		const { s } = await run();
+		seal(s, "[seal] Apply prod eu");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: " prod eu " })).toBe("ERROR apply needs env: one environment name without spaces");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: "prod eu" })).toBe("ERROR apply needs env: one environment name without spaces");
+	});
+
+	test("a glyph-form or numbered re-ask counts as the seal; the latest one decides", async () => {
+		const { s } = await run();
+		seal(s, "\u{f047a} seal · Apply prod");
+		expect(await s.call({ action: "apply", hosts: ["h1"], env: "prod" })).toBe("APPLY h1");
+		s.handlers.tool_result.forEach(h => h({ toolName: "todo", isError: false, details: { phases: [{ name: "E", tasks: [{ content: "[seal] Apply prod", status: "completed" }, { content: "[seal] Apply prod (2)", status: "pending" }] }] } }, s.ctx));
+		expect(await s.call({ action: "apply", hosts: ["h2"], env: "prod" })).toBe("ERROR seal Apply prod is not granted: grant it first");
+	});
+
+	test("apply is never granted under Vox Silence, but [] still clears it", async () => {
+		const s = setup();
+		await s.call({ action: "begin", key: "K-1", vox_silence: true });
+		seal(s, "[seal] Apply prod");
+		expect(await s.call({ action: "apply", hosts: ["prod"], env: "prod" })).toBe("ERROR Apply is never granted under Vox Silence");
+		expect(await s.call({ action: "apply", hosts: ["prod"] })).toBe("ERROR Apply is never granted under Vox Silence");
+		expect(await s.call({ action: "apply", hosts: [] })).toBe("APPLY none");
+	});
+
+	test("the seal matches its environment exactly, not as a prefix", async () => {
+		const { s } = await run();
+		seal(s, "[seal] Apply prod-eu", "completed");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: "prod" })).toBe("ERROR no [seal] Apply prod in the todo");
+		seal(s, "[seal] Apply p.od (2)", "completed");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: "p.od" })).toBe("APPLY h");
+		expect(await s.call({ action: "apply", hosts: ["h"], env: "p" })).toBe("ERROR no [seal] Apply p in the todo");
 	});
 
 	test("the Captain is refused without a repo too, and local bash is untouched", async () => {
@@ -3242,7 +3293,8 @@ describe("remote access guard (#23)", () => {
 			["grep", { path: "ssh://prod/var/log", pattern: "x" }], ["find", { path: "ssh://prod/srv", query: "x" }],
 		];
 		for (const [name, input] of calls) expect(tool(name, input)?.reason).toContain("prod");
-		await s.call({ action: "apply", hosts: ["prod"] });
+		seal(s, "[seal] Apply prod");
+		await s.call({ action: "apply", hosts: ["prod"], env: "prod" });
 		for (const [name, input] of calls) expect(tool(name, input)).toBeUndefined();
 		expect(tool("read", { path: "ssh://elsewhere/x" })?.block).toBe(true);
 	});
@@ -3264,7 +3316,8 @@ describe("remote access guard (#23)", () => {
 		expect(tool("read", { path: "ssh://prod.example/x" }, sub)?.block).toBe(true);
 		expect(tool("write", { path: "ssh://prod.example/x", content: "c" }, sub)?.block).toBe(true);
 		expect(tool("grep", { path: "ssh://prod.example/x", pattern: "x" }, sub)?.block).toBe(true);
-		await s.call({ action: "apply", hosts: ["prod.example"] });
+		seal(s, "[seal] Apply prod");
+		await s.call({ action: "apply", hosts: ["prod.example"], env: "prod" });
 		expect(tool("bash", ssh, sub)?.block).toBe(true);
 		await s.call({ action: "targets", hosts: ["prod.example"] });
 		expect(tool("bash", ssh, sub)).toBeUndefined();
@@ -3324,7 +3377,8 @@ describe("remote access guard (#23)", () => {
 		const { s } = await run();
 		expect(await s.call({ action: "status" })).not.toContain("TARGETS");
 		await s.call({ action: "targets", hosts: ["t1"] });
-		await s.call({ action: "apply", hosts: ["prod"] });
+		seal(s, "[seal] Apply prod");
+		await s.call({ action: "apply", hosts: ["prod"], env: "prod" });
 		const status = await s.call({ action: "status" });
 		expect(status).toContain("TARGETS t1");
 		expect(status).toContain("APPLY prod");
@@ -3345,7 +3399,8 @@ describe("remote access guard (#23)", () => {
 	test("the grants survive a restart of the session with the run", async () => {
 		const { s } = await run();
 		await s.call({ action: "targets", hosts: ["t1"] });
-		await s.call({ action: "apply", hosts: ["prod"] });
+		seal(s, "[seal] Apply prod");
+		await s.call({ action: "apply", hosts: ["prod"], env: "prod" });
 		const again = setup("sess-0001", s.dir);
 		expect(await again.call({ action: "status" })).toContain("TARGETS t1");
 		expect(again.handlers.tool_call[0]({ toolName: "bash", input: { command: "ssh prod" } }, again.ctx)).toBeUndefined();
