@@ -78,6 +78,9 @@ type Run = {
 	where?: Where;
 	hidden?: string[];
 	slices?: Slice[];
+	targets?: string[]; // the plan's throwaway hosts (or an Ansible inventory path): agents and the Captain may reach them (strategium action targets)
+	applied?: string[]; // hosts the Chapter Master granted Apply for: only the Captain reaches them (strategium action apply)
+	pid?: number; // the process that last wrote the run: its subagents (same process, other session ids) are judged by it
 	launched?: true;
 	announced?: Record<string, string>; // squad id → the todo item appended for it (see the slices action)
 	agents?: Record<string, Slice>;
@@ -496,7 +499,7 @@ function lose(run: Run, sid: string): Run {
 }
 
 function writeRun(run: Run): void {
-	writeAtomic(runFile(run.sid), JSON.stringify(run));
+	writeAtomic(runFile(run.sid), JSON.stringify({ ...run, pid: process.pid }));
 }
 
 function allRuns(): Run[] {
@@ -1981,6 +1984,29 @@ function voxSubstitutions(t: string): string[] {
 	return out;
 }
 
+/** Where a command's head word is: past assignments and, behind a wrapper (env, time, sudo...), past its options and values, up to a word `isHead` accepts. -1: none. */
+function voxHead(words: string[], isHead: (base: string) => boolean, strict = false): number {
+	let wrapped = false;
+	for (let i = 0; i < words.length; i++) {
+		const b = voxBase(words[i]);
+		if (/^\w+=/.test(words[i])) continue;
+		if (isHead(b)) return i;
+		if (VOX_WRAP.has(b) || (strict && REMOTE_WRAP.has(b))) wrapped = true;
+		else if (!wrapped) return -1;
+		// strict: behind a wrapper only an option, its value or a number/duration may come before the command (`timeout 60 grep -rn ssh src` runs grep)
+		else if (strict && !words[i].startsWith("-") && !/^[\d.]+[smhd]?$/.test(words[i]) && !words[i - 1]?.startsWith("-")) return -1;
+	}
+	return -1;
+}
+
+/** The script a shell or `eval` runs: `flag` is where its -c (/c, -Command) is, -1 when it has none; `script` the words after it. */
+function shellScript(head: string, rest: string[]): { flag: number; script: string[] } {
+	const windows = head === "cmd" || head === "pwsh" || head === "powershell";
+	const flag = head === "eval" ? -1 : rest.findIndex(w => (head === "cmd" ? /^\/[ck]$/i.test(w) : windows ? /^-c(?:ommand)?$/i.test(w) : /^-[a-z]+$/.test(w) && w.includes("c")));
+	const from = flag + 1 + (!windows && head !== "eval" && rest[flag + 1] === "--" ? 1 : 0);
+	return { flag, script: head === "eval" ? rest : windows ? rest.slice(from) : rest.slice(from, from + 1) };
+}
+
 /** What one command does that Vox Silence refuses, undefined when nothing. `late`: builders launched. */
 function voxCommandRefusal(cmd: VoxCmd, late: boolean, depth: number): string | undefined {
 	if (cmd.expands && depth < 3) {
@@ -1990,23 +2016,13 @@ function voxCommandRefusal(cmd: VoxCmd, late: boolean, depth: number): string | 
 		}
 	}
 	const words = cmd.words;
-	let i = 0, wrapped = false;
-	for (; i < words.length; i++) {
-		const b = voxBase(words[i]);
-		if (/^\w+=/.test(words[i])) continue;
-		if (b === "gh" || b === "glab" || b === "git" || b === "eval" || VOX_SHELLS.has(b)) break;
-		if (VOX_WRAP.has(b)) wrapped = true;
-		else if (!wrapped) return undefined;
-	}
-	if (i >= words.length) return undefined;
+	const i = voxHead(words, b => b === "gh" || b === "glab" || b === "git" || b === "eval" || VOX_SHELLS.has(b));
+	if (i < 0) return undefined;
 	const head = voxBase(words[i]);
 	const rest = words.slice(i + 1);
 	if (head === "eval" || VOX_SHELLS.has(head)) {
-		const windows = head === "cmd" || head === "pwsh" || head === "powershell";
-		const flag = head === "eval" ? -1 : rest.findIndex(w => (head === "cmd" ? /^\/[ck]$/i.test(w) : windows ? /^-c(?:ommand)?$/i.test(w) : /^-[a-z]+$/.test(w) && w.includes("c")));
+		const { flag, script } = shellScript(head, rest);
 		if (head !== "eval" && flag < 0) return (cmd.fed || cmd.piped) && rest.every(w => w.startsWith("-")) ? "run a script fed to a shell" : undefined;
-		const from = flag + 1 + (!windows && head !== "eval" && rest[flag + 1] === "--" ? 1 : 0);
-		const script = head === "eval" ? rest : windows ? rest.slice(from) : rest.slice(from, from + 1);
 		if (!script.length) return undefined;
 		if (depth >= 3) return "nest shells deeper than three levels";
 		return voxLineRefusal(script.join(" "), late, depth + 1);
@@ -2059,6 +2075,136 @@ export function voxBlock(command: string, late: boolean): string | undefined {
 	const what = voxLineRefusal(command, late);
 	return what && `Strategium: Vox Silence is on, so the user is away and the Captain's bash may not ${what}: that is the user's call. Leave the PR draft and the ticket In Progress, record it as the last line of the Extraction station's vox log (\`Vox silence: done, awaiting review\` or \`Vox silence: stood down: <reason>\`), and go on or stand down.`;
 }
+
+// Remote access (#23): read from the same quote-resolved commands and head walk as Vox Silence, so the wrappers and shells it unwraps are unwrapped here too.
+// shortcut: a pattern list like bashBlock, not a shell parser: not seen: an alias or function named ssh, `echo ssh h | bash`, `here-string | bash`, a backtick operand (``ssh `cmd` ``), `autossh`, `find -exec`, `ionice`/`flock` wrappers, a command inside "$(…)"
+// within double quotes, `xargs`-built commands, shells nested deeper than three levels. Upgrade when a run slips one through.
+// Wrappers that only ever run a remote command: kept out of VOX_WRAP so Vox Silence reads as before.
+const REMOTE_WRAP = new Set(["sshpass", "winpty", "wsl"]);
+const REMOTE_HEADS = new Set(["ssh", "scp", "sftp", "rsync", "ansible", "ansible-playbook", "mosh", "ssh-copy-id"]);
+const ANSIBLE_SAFE = new Set(["--check", "-C", "--syntax-check", "--list-hosts", "--list-tasks", "--list-tags", "--version"]);
+// Options that take a value, per command: attached (-p22) or the next word.
+const VALUE_LETTERS = { ssh: "BbcDEeFIiJLlmOoPpQRSWw", mosh: "BbcDEeFIiJLlmOoPpQRSWw", "ssh-copy-id": "BbcDEeFIiJLlmOoPpQRSWw", sftp: "BbcDFiJloPRSs", scp: "cDFiJloPSX", rsync: "eBfMT" } as const;
+// rsync options that take their value as the next word (`--exclude a:b` is a pattern, not a host).
+const RSYNC_LONG_VALUE = /^--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|rsync-path|port|bwlimit|chmod|chown|backup-dir|suffix|partial-dir|temp-dir|compare-dest|copy-dest|link-dest|log-file|out-format|info|debug|timeout|contimeout|max-size|min-size|password-file|address|sockopts)$/;
+// A letter, a colon and a slash is a Windows drive (C:/a, C:\a), not a host.
+const REMOTE_OPERAND = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:[^@/\\:]*@)?(?:\[[^\]]*\]|[^@/\\:]+):)/i;
+const isRemoteOperand = (t: string) => REMOTE_OPERAND.test(t) && !/^[a-z]:[\\/]/i.test(t);
+type Remote = { via: string; targets: string[] };
+
+/** A host as the guard compares it: no scheme, user@, brackets, :port or :path; lowercase. A path (an Ansible inventory) stays whole; "" when it cannot be read. */
+function normHost(raw: string): string {
+	let h = raw.trim().toLowerCase();
+	if (/[$\x60]/.test(h)) return "";
+	if (/^[a-z]:[\\/]/.test(h)) return h;
+	if (/^[a-z][a-z0-9+.-]*:\/\//.test(h)) h = h.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").split("/")[0];
+	else if (/[\\/]/.test(h.split(":")[0])) return h;
+	h = h.slice(h.lastIndexOf("@") + 1);
+	return h.startsWith("[") ? h.slice(1).split("]")[0] : h.split(":")[0];
+}
+
+function scanArgs(words: string[], valueLetters: string, longValue?: RegExp): { operands: string[]; jumps: string[] } {
+	const operands: string[] = [];
+	const jumps: string[] = [];
+	for (let i = 0; i < words.length; i++) {
+		const t = words[i];
+		if (t === "--") {
+			operands.push(...words.slice(i + 1));
+			break;
+		}
+		if (t.length < 2 || t[0] !== "-") operands.push(t);
+		else if (t.startsWith("--")) {
+			if (longValue?.test(t)) i++;
+		} else
+			for (let j = 1; j < t.length; j++) {
+				if (!valueLetters.includes(t[j])) continue;
+				const value = t.length > j + 1 ? t.slice(j + 1) : (words[++i] ?? "");
+				// -J j and -o ProxyJump=j both name a jump host.
+				const jump = t[j] === "J" ? value : t[j] === "o" ? /^proxyjump[\s=]+(.+)$/i.exec(value)?.[1] : undefined;
+				if (jump) jumps.push(...jump.split(",").filter(Boolean));
+				break;
+			}
+	}
+	return { operands, jumps };
+}
+
+/** What one remote command (its words after the command word) reaches; undefined when it stays local. */
+function commandTargets(word: string, words: string[]): Remote | undefined {
+	if (word === "ansible" || word === "ansible-playbook") {
+		if (words.some(t => ANSIBLE_SAFE.has(t))) return undefined;
+		const inv: string[] = [];
+		words.forEach((t, i) => {
+			const m = t.match(/^(?:--inventory(?:-file)?=|-i)(.+)$/);
+			const value = m ? m[1] : /^(-i|--inventory(?:-file)?)$/.test(t) ? words[i + 1] : undefined;
+			if (value) inv.push(...value.split(",").filter(Boolean).map(normHost));
+		});
+		return { via: `${word} without --check`, targets: inv.length ? inv : [""] };
+	}
+	const { operands, jumps } = scanArgs(words, VALUE_LETTERS[word as keyof typeof VALUE_LETTERS], word === "rsync" ? RSYNC_LONG_VALUE : undefined);
+	const hosts = word === "scp" || word === "rsync" ? operands.filter(isRemoteOperand) : operands.slice(0, 1);
+	return hosts.length ? { via: word, targets: [...hosts, ...jumps].map(normHost) } : undefined;
+}
+
+function remoteCommand(cmd: VoxCmd, depth: number, out: Remote[]): void {
+	if (cmd.expands && depth < 3) for (const sub of voxSubstitutions(cmd.body)) remoteLine(sub, depth + 1, out);
+	const i = voxHead(cmd.words, b => REMOTE_HEADS.has(b) || b === "eval" || VOX_SHELLS.has(b), true);
+	if (i < 0) return;
+	const head = voxBase(cmd.words[i]);
+	const rest = cmd.words.slice(i + 1);
+	if (REMOTE_HEADS.has(head)) {
+		const hit = commandTargets(head, rest);
+		if (hit) out.push(hit);
+	} else if (depth < 3) {
+		// A shell with no -c reads the script a heredoc feeds it.
+		const { flag, script } = shellScript(head, rest);
+		remoteLine(head !== "eval" && flag < 0 ? cmd.body : script.join(" "), depth + 1, out);
+	}
+}
+
+// Two readings, as voxLineRefusal: the line itself, and (outermost level only) with the escapes before word characters removed (s\sh h).
+function remoteLine(line: string, depth: number, out: Remote[]): void {
+	if (!line) return;
+	const plain = depth === 0 ? line.replace(/(?<![a-z]:)\\(?=\w)/gi, "") : line; // not after a drive colon: C:\a is a path
+	for (const text of plain !== line ? [line, plain] : [line])
+		for (const cmd of voxCommands(text)) remoteCommand(cmd, depth, out);
+}
+
+/**
+ * The remote machines a tool call would reach: bash by its ssh/scp/sftp/rsync/ansible command words, every other tool by the
+ * `ssh://` entries of its path fields (never its content). Undefined when it reaches none. A target is "" when it cannot be read.
+ */
+export function remoteTargets(name: string, input: unknown): Remote | undefined {
+	const args = asObj(input);
+	const hits: Remote[] = [];
+	if (name === "bash") remoteLine(typeof args.command === "string" ? args.command : "", 0, hits);
+	else {
+		const entries = [...editTargets(name, args), ...(typeof args.path === "string" ? args.path.split(";") : Array.isArray(args.path) ? args.path : []), ...(Array.isArray(args.paths) ? args.paths : []), ...(typeof args.file === "string" ? [args.file] : [])];
+		// Bare ssh:// only lists the configured hosts.
+		const hosts = entries.filter((e): e is string => typeof e === "string" && /^ssh:\/\/[^/\s]/i.test(e.trim())).map(normHost);
+		if (hosts.length) hits.push({ via: "ssh://", targets: hosts });
+	}
+	if (!hits.length) return undefined;
+	return { via: [...new Set(hits.map(h => h.via))].join(", "), targets: [...new Set(hits.flatMap(h => h.targets))] };
+}
+
+/** Why a call that reaches a remote machine is refused, or undefined. An agent may reach `targets`; the Captain also `applied`. */
+export function remoteBlock(run: { targets?: string[]; applied?: string[] }, who: "captain" | "sub", name: string, input: unknown): string | undefined {
+	const hit = remoteTargets(name, input);
+	if (!hit) return undefined;
+	const list = (v: unknown) => (Array.isArray(v) ? v : []).map(h => (typeof h === "string" ? normHost(h) : ""));
+	const granted = new Set([...list(run.targets), ...(who === "captain" ? list(run.applied) : [])]);
+	const missing = hit.targets.filter(t => !t || !granted.has(t)).map(t => t || "an unnamed host");
+	if (!missing.length) return undefined;
+	const unnamed = missing.includes("an unnamed host");
+	const what = `(${hit.via}: ${missing.join(", ")})`;
+	const fix = unnamed ? " An unnamed host cannot be granted: put the host (or, for ansible, the inventory with -i) on the command line, then declare that name or path." : "";
+	return who === "sub"
+		? `Strategium: agents reach no remote machine during a run ${what}. Only the plan's throwaway targets are allowed; the Captain declares them with strategium action targets.${fix}`
+		: `Strategium: the Captain reaches no remote machine before the Apply seal for its environment ${what}. Once the Chapter Master grants Apply, record it with strategium action apply (hosts); throwaway targets are declared with strategium action targets.${fix}`;
+}
+
+/** The run's remote grants for `status`: one line each, none when empty. */
+const remoteLines = (run?: Run) => [run?.targets?.length ? `\nTARGETS ${run.targets.join(", ")}` : "", run?.applied?.length ? `\nAPPLY ${run.applied.join(", ")}` : ""].join("");
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
@@ -2959,7 +3105,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 
 	const count = z.number().int().nonnegative().optional();
 	const schema = z.object({
-		action: z.enum(["begin", "repo", "start", "stop", "add", "status", "report", "end", "switch", "attention", "notify", "hold", "slices", "redraft", "name", "reuse", "rate", "seal", "signal", "record"]),
+		action: z.enum(["begin", "repo", "start", "stop", "add", "status", "report", "end", "switch", "attention", "notify", "hold", "slices", "targets", "apply", "redraft", "name", "reuse", "rate", "seal", "signal", "record"]),
 		key: z.string().optional(),
 		booked: z.number().int().positive().optional(),
 		via: z.object({ key: z.string(), reason: z.enum(VIA_REASONS) }).optional(),
@@ -2980,6 +3126,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			})
 			.optional(),
 		slices: z.array(z.object({ id: z.string(), parallel: z.boolean(), files: z.array(z.string()), tier: z.enum(["light", "standard", "heavy"]).optional(), key: z.string().optional() })).optional(),
+		hosts: z.array(z.string()).optional(),
 		lines: z.array(z.string()).optional(),
 		pct: z.number().int().min(0).max(100).optional(),
 		eta_min: z.number().int().min(0).max(10080).optional(),
@@ -3003,7 +3150,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		name: "strategium",
 		label: "Strategium",
 		description:
-			"Strategium run state and booking timer, one run per omp session (other sessions may run other tickets in parallel). Actions: begin (key, booked?, via?, spent?, theatre?, takeover?, archmagos?, vox_silence?), repo (repo), start (booked?), stop, add (minutes), status, report (date?), end (key?, takeover?, reported?), switch (key, booked?, via?, takeover?), attention (message), notify (on?), hold (key, booked?, via?, takeover?), slices (slices; its answer ends with a `TODO <json>` line when the squads changed: the todo calls, an array, to apply with the todo tool), redraft, name (agent, squad?, again?, source?, tier?, reason?), reuse (squad), rate (agent, rating, evidence, model, effort), seal (lines), signal (pct?, eta_min?, line?, blocked?; subagents only, your own cockpit row), record (text, note?; Captain only). booked is optional: without it the run is untimed, its time is counted but there are no 50/80/100 % alerts and no new shifts. via = {key, reason: parent booking|estimate}, only with booked, when the booking is not the key's own (the theatre's lookup); keys booked through the same parent share that booking's alerts; a booked without via drops it; a new day drops it. spent = minutes already worked on the key today that strategium has not tracked; they count toward the 50/80/100 % alerts. start resumes the run; start (or begin again) with booked makes an untimed run timed, and its minutes so far count toward the booking; on a new day it opens a new shift that counts from 0 (pass today's booked minutes; else the last booking is reused). add = a manual correction of today's time in whole minutes, negative to subtract. switch to a key this run holds (or back to the run's own key) moves the Captain's focus without ending the run, answers FOCUS and works while builders run; switch to any other key ends this session's run (a normal end) and begins key in one call, keeping theatre and repo; booked is the new key's own (none = untimed), never the old one's; takeover names the holder of key. hold claims another ticket for this run, with the same refusal and takeover as begin, per key, and its own booking for the day (booked, via; none = untimed), and answers HELD; slices then accepts that key on a squad. A held key counts only while an agent of one of its squads runs and the run's clock runs; the focus key counts like the run's key; stop, pause, idle, shutdown and end stop every key, end and shutdown release them, and booking alerts use the minutes split among the run's keys. takeover = the id of a crashed session that holds the ticket, as given in the refusal; only the user decides that session is gone. attention plays the attention sound and shows a desktop notification with the message: use it whenever the user must act (a seal, a question, a blocker, a finished run). notify turns this session's sounds and desktop notifications on or off (on: true/false; without on it only reports the state); it wins over env STRATEGIUM_NOTIFY, which is off by default; set it only when the user asks. The user picks the alarm's channels with /strategium-config sound|toast on|off; attention reports the channels that fired. slices (slices: [{id, parallel, files, tier?, key?}]: the plan's squads; key is the ticket the squad works for, the run's own key or a KEY (1-64 characters on one line) held with hold, else ERROR before anything is stored; without key the squad belongs to the run's key, and status, the cockpit and the debrief name a squad's key only when it differs; tier is light, standard (default) or heavy, and the plugin runs that squad's battle-brothers on that tier's model, so name each task item after its squad id (with names on, after the name from the name action); parallel squads must not share a file; required before any battle-brother). A squad whose battle-brothers and veterans have all stopped (known when the task item's name is the squad id or its brief says build squad <id>, or when its name came from the name action) no longer counts: listing it again gives WARN lines before the result instead of an ERROR. No builder may start on files another running builder is changing. begin with archmagos: true marks the run for the Archmagos Dominus (false clears the mark; omitted keeps it); the plugin spawns one only when the setting is on, the run is marked and 2 librarians finished. begin with vox_silence: true silences the run (omitted keeps a begun-again run's or a takeover's mark, else the session's /strategium-config vox-silence setting, off by default; false clears it): every alarm of the run is silent (attention, ask, idle, seals, booking alerts; the clock and busy state are unchanged), its end plays one done, and begin and status print VOX SILENCE on. status ends with the archmagos, tiers, notify, sound, toast and names settings. redraft (no params) records the run's one redraft (in both plan paths; a second is refused) and sends the run back to Auspex; it makes the run's builder names obsolete. name (agent, squad?, again?) hands out the agent's lore name and answers NAME <name> or ERROR <reason>. It works only with names on (status shows NAMES on|off (<source>); /strategium-config names on|off|default or env STRATEGIUM_NAMES=1; off by default, and then it answers ERROR). agent is a roster agent; squad, a declared squad id, is required for battle-brother and veteran and refused for the other agents; again: true keeps a non-builder agent's persona; source (battle-brother and veteran only) is the name of a spawned builder of this run that is not corrupted: the new builder takes its surname. With names on, the name of every task item (and the label of an eval agent) must come from this action: a refusal says so, and slices adds a NAMES <squad>=<name>, ... line for the parallel squads. reuse (squad) lists up to 3 proven builders of this run that have ended and whose squad shares files, or a folder, with the squad (REUSE line, then a SEED line for the brief); it writes nothing. A task item or the call's context with a line Reuse: <agent id> that names a corrupted agent is blocked. rate (Captain only) stores your verdict on one agent of this run, by the agent id the task result shows: rating is proven, proven-regression (proven, but it added a new BLOCKING finding on the lines a penance touched) or corrupted (a reproduced BLOCKING finding, an apothecary survivor or fuzz crash, a red acceptance check, or a rule breach: a commit, git push, a gh write, or a write outside its worktree); evidence = 1-8 short items (finding IDs, the failing check, the breached rule); model and effort = what the agent ran on (the tier selector @task:medium is model @task, effort medium; effort default when none). Corrupted is final for that agent; with names on it also marks the squad's brother as fallen, provisionally: the squad falls at end unless a later builder replaces it. seal (lines: string[]) fills the cockpit's seal panel with the lines you are about to show for the seal that waits (its [seal] task in progress); the panel clears when that seal is granted. The plugin refuses librarian and archmagos spawns until a scout spawned after it has finished. On a run that spawned its archmagos, one more archmagos may be spawned. end writes the run's debrief (time per station, seals, squads, spawns) to <state dir>/debriefs and answers ENDED <key>, DEBRIEF <path> and summary lines; reported = {apothecary: {killed, survived, crashes}, review: {pass, fail, opened, fixed, not_reproduced}}: whole numbers from the agents' reports, shown only in the (reported) sections. report (date?) also ends with the TALLY and PROPOSE lines of <state dir>/tally.json (per model, effort and squad kind: proven, proven-regression, corrupted; PROPOSE names a heavier default tier for a kind whose tier keeps failing), or a WARN line when that file is unreadable; a report with a date shows none. end also adds the run's rated builders to <state dir>/tally.json and answers TALLY recorded <n> rating(s), or WARN TALLY not written: <reason>; nothing when no builder of a declared squad was rated.",
+			"Strategium run state and booking timer, one run per omp session (other sessions may run other tickets in parallel). Actions: begin (key, booked?, via?, spent?, theatre?, takeover?, archmagos?, vox_silence?), repo (repo), start (booked?), stop, add (minutes), status, report (date?), end (key?, takeover?, reported?), switch (key, booked?, via?, takeover?), attention (message), notify (on?), hold (key, booked?, via?, takeover?), slices (slices; its answer ends with a `TODO <json>` line when the squads changed: the todo calls, an array, to apply with the todo tool), targets (hosts: the plan's throwaway hosts or an Ansible inventory path that agents and the Captain may reach; replaces the list, [] clears), apply (hosts: the Apply grant for those hosts or environment, Captain only; adds to the grant, [] clears it; during a run no ssh, scp, sftp, rsync, ansible without --check or ssh:// path reaches a host that is not declared), redraft, name (agent, squad?, again?, source?, tier?, reason?), reuse (squad), rate (agent, rating, evidence, model, effort), seal (lines), signal (pct?, eta_min?, line?, blocked?; subagents only, your own cockpit row), record (text, note?; Captain only). booked is optional: without it the run is untimed, its time is counted but there are no 50/80/100 % alerts and no new shifts. via = {key, reason: parent booking|estimate}, only with booked, when the booking is not the key's own (the theatre's lookup); keys booked through the same parent share that booking's alerts; a booked without via drops it; a new day drops it. spent = minutes already worked on the key today that strategium has not tracked; they count toward the 50/80/100 % alerts. start resumes the run; start (or begin again) with booked makes an untimed run timed, and its minutes so far count toward the booking; on a new day it opens a new shift that counts from 0 (pass today's booked minutes; else the last booking is reused). add = a manual correction of today's time in whole minutes, negative to subtract. switch to a key this run holds (or back to the run's own key) moves the Captain's focus without ending the run, answers FOCUS and works while builders run; switch to any other key ends this session's run (a normal end) and begins key in one call, keeping theatre and repo; booked is the new key's own (none = untimed), never the old one's; takeover names the holder of key. hold claims another ticket for this run, with the same refusal and takeover as begin, per key, and its own booking for the day (booked, via; none = untimed), and answers HELD; slices then accepts that key on a squad. A held key counts only while an agent of one of its squads runs and the run's clock runs; the focus key counts like the run's key; stop, pause, idle, shutdown and end stop every key, end and shutdown release them, and booking alerts use the minutes split among the run's keys. takeover = the id of a crashed session that holds the ticket, as given in the refusal; only the user decides that session is gone. attention plays the attention sound and shows a desktop notification with the message: use it whenever the user must act (a seal, a question, a blocker, a finished run). notify turns this session's sounds and desktop notifications on or off (on: true/false; without on it only reports the state); it wins over env STRATEGIUM_NOTIFY, which is off by default; set it only when the user asks. The user picks the alarm's channels with /strategium-config sound|toast on|off; attention reports the channels that fired. slices (slices: [{id, parallel, files, tier?, key?}]: the plan's squads; key is the ticket the squad works for, the run's own key or a KEY (1-64 characters on one line) held with hold, else ERROR before anything is stored; without key the squad belongs to the run's key, and status, the cockpit and the debrief name a squad's key only when it differs; tier is light, standard (default) or heavy, and the plugin runs that squad's battle-brothers on that tier's model, so name each task item after its squad id (with names on, after the name from the name action); parallel squads must not share a file; required before any battle-brother). A squad whose battle-brothers and veterans have all stopped (known when the task item's name is the squad id or its brief says build squad <id>, or when its name came from the name action) no longer counts: listing it again gives WARN lines before the result instead of an ERROR. No builder may start on files another running builder is changing. begin with archmagos: true marks the run for the Archmagos Dominus (false clears the mark; omitted keeps it); the plugin spawns one only when the setting is on, the run is marked and 2 librarians finished. begin with vox_silence: true silences the run (omitted keeps a begun-again run's or a takeover's mark, else the session's /strategium-config vox-silence setting, off by default; false clears it): every alarm of the run is silent (attention, ask, idle, seals, booking alerts; the clock and busy state are unchanged), its end plays one done, and begin and status print VOX SILENCE on. status ends with the archmagos, tiers, notify, sound, toast and names settings. redraft (no params) records the run's one redraft (in both plan paths; a second is refused) and sends the run back to Auspex; it makes the run's builder names obsolete. name (agent, squad?, again?) hands out the agent's lore name and answers NAME <name> or ERROR <reason>. It works only with names on (status shows NAMES on|off (<source>); /strategium-config names on|off|default or env STRATEGIUM_NAMES=1; off by default, and then it answers ERROR). agent is a roster agent; squad, a declared squad id, is required for battle-brother and veteran and refused for the other agents; again: true keeps a non-builder agent's persona; source (battle-brother and veteran only) is the name of a spawned builder of this run that is not corrupted: the new builder takes its surname. With names on, the name of every task item (and the label of an eval agent) must come from this action: a refusal says so, and slices adds a NAMES <squad>=<name>, ... line for the parallel squads. reuse (squad) lists up to 3 proven builders of this run that have ended and whose squad shares files, or a folder, with the squad (REUSE line, then a SEED line for the brief); it writes nothing. A task item or the call's context with a line Reuse: <agent id> that names a corrupted agent is blocked. rate (Captain only) stores your verdict on one agent of this run, by the agent id the task result shows: rating is proven, proven-regression (proven, but it added a new BLOCKING finding on the lines a penance touched) or corrupted (a reproduced BLOCKING finding, an apothecary survivor or fuzz crash, a red acceptance check, or a rule breach: a commit, git push, a gh write, or a write outside its worktree); evidence = 1-8 short items (finding IDs, the failing check, the breached rule); model and effort = what the agent ran on (the tier selector @task:medium is model @task, effort medium; effort default when none). Corrupted is final for that agent; with names on it also marks the squad's brother as fallen, provisionally: the squad falls at end unless a later builder replaces it. seal (lines: string[]) fills the cockpit's seal panel with the lines you are about to show for the seal that waits (its [seal] task in progress); the panel clears when that seal is granted. The plugin refuses librarian and archmagos spawns until a scout spawned after it has finished. On a run that spawned its archmagos, one more archmagos may be spawned. end writes the run's debrief (time per station, seals, squads, spawns) to <state dir>/debriefs and answers ENDED <key>, DEBRIEF <path> and summary lines; reported = {apothecary: {killed, survived, crashes}, review: {pass, fail, opened, fixed, not_reproduced}}: whole numbers from the agents' reports, shown only in the (reported) sections. report (date?) also ends with the TALLY and PROPOSE lines of <state dir>/tally.json (per model, effort and squad kind: proven, proven-regression, corrupted; PROPOSE names a heavier default tier for a kind whose tier keeps failing), or a WARN line when that file is unreadable; a report with a date shows none. end also adds the run's rated builders to <state dir>/tally.json and answers TALLY recorded <n> rating(s), or WARN TALLY not written: <reason>; nothing when no builder of a declared squad was rated.",
 		parameters: schema,
 		async execute(_id, input, _signal, _onUpdate, ctx) {
 			if (ctx?.agent?.kind === "sub" && input.action !== "signal") return text("ERROR strategium tool is for the main session only");
@@ -3146,8 +3293,23 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 							].join("\n"),
 						);
 					}
+					case "targets":
+					case "apply": {
+						const run = ownRun(sid);
+						if (!run) return text("ERROR no active run in this session");
+						const hosts = [...new Set((params.hosts ?? []).map(h => h.trim()))];
+						if (!params.hosts || hosts.some(h => !h || /\s/.test(h))) return text(`ERROR ${params.action} needs hosts: names or paths without spaces ([] clears)`);
+						// targets replaces the list; apply adds to the grant, and [] clears it.
+						if (params.action === "targets") {
+							writeRun({ ...run, targets: hosts.length ? hosts : undefined });
+							return text(`TARGETS ${hosts.join(", ") || "none"}`);
+						}
+						const applied = hosts.length ? [...new Set([...(run.applied ?? []), ...hosts])] : undefined;
+						writeRun({ ...run, applied });
+						return text(`APPLY ${applied?.join(", ") ?? "none"}`);
+					}
 					case "status":
-						return text(`${fullStatus(sid, roots)}${squadKeyLines(ownRun(sid))}${heldLines(ownRun(sid))}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nAPOTHECARY ${apothecaryState(sid)}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
+						return text(`${fullStatus(sid, roots)}${squadKeyLines(ownRun(sid))}${heldLines(ownRun(sid))}${remoteLines(ownRun(sid))}\nARCHMAGOS ${archmagosState(sid)}\nCOMMIT ${commitState(sid)}\nTIERS ${tiersState()}\nAPOTHECARY ${apothecaryState(sid)}\nNOTIFY ${notifyState(sid)}\nSOUND ${soundState(sid)}\nTOAST ${toastState(sid)}\nNAMES ${namesState()}${ownRun(sid)?.voxSilence ? "\nVOX SILENCE on" : ""}`);
 					case "report":
 						return text(report(params.date));
 					case "end":
@@ -3780,7 +3942,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 					for (const k of Object.keys(own.held)) if (!cur.held || !Object.hasOwn(cur.held, k)) notify(ctx, `${k} is held by another session now; it left this run.`, "warning");
 					cur = settle(cur, {}, Object.values(cur.agents ?? {}));
 				}
-				if (JSON.stringify({ ...cur, closedBy: undefined }) !== JSON.stringify(own)) writeRun({ ...cur, closedBy: undefined });
+				if (JSON.stringify({ ...cur, closedBy: undefined, pid: process.pid }) !== JSON.stringify(own)) writeRun({ ...cur, closedBy: undefined });
 				if (resume) resumeOrWarn(cur, sid, ctx);
 			}
 		}
@@ -4063,9 +4225,18 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 
 	// ponytail: bash is a pattern list (see bashBlock); the edit tools are hidden and write/edit targets are checked below.
 	pi.on("tool_call", (e, ctx) => {
-		if (ctx?.agent?.kind === "sub") return;
-		const run = ownRun(sidOf(ctx));
 		const name = e.toolName.replace(/^_+/, "");
+		if (ctx?.agent?.kind === "sub") {
+			// Subagents keep everything else they have; they only never reach a remote machine the plan did not declare. They run in the Captain's process (their session ids differ), so every run this process holds judges them; a local call reads no file.
+			if (!remoteTargets(name, e.input)) return;
+			for (const r of allRuns()) {
+				if (r.pid !== process.pid || !holds(stateDir(), r.key, r.sid)) continue;
+				const why = remoteBlock(r, "sub", name, e.input);
+				if (why) return { block: true, reason: why };
+			}
+			return;
+		}
+		const run = ownRun(sidOf(ctx));
 		// Vox Silence: the user is away, so the dialog never opens and nothing sounds; the Captain takes the preselected answer and records it.
 		if (name === "ask" && run?.voxSilence) {
 			const where = run.theatre !== "none" ? `the one comment of this station on the ticket, edited in place (create it at the first decision, then edit it as decisions pile up)` : `the \`## Vox log\` section of local://${run.key}-muster.md`;
@@ -4104,6 +4275,10 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 		// Vox Silence holds with or without a repo: what only the user decides is never done through the Captain's bash.
 		if (name === "bash" && run?.voxSilence) {
 			const why = voxBlock(String(asObj(e.input).command ?? ""), run.launched === true);
+			if (why) return { block: true, reason: why };
+		}
+		if (run) {
+			const why = remoteBlock(run, "captain", name, e.input);
 			if (why) return { block: true, reason: why };
 		}
 		if (!run?.repo) return;

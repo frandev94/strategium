@@ -1,6 +1,6 @@
 import refusedByMain from "./guard.main-refused.json";
 import { describe, expect, test } from "bun:test";
-import { bashBlock, checkSlices, editTargets, endedAgents, sliceWarnings, voxBlock } from "./index";
+import { bashBlock, checkSlices, editTargets, endedAgents, remoteBlock, remoteTargets, sliceWarnings, voxBlock } from "./index";
 
 // The edit tool has five wire contracts; the guard must see the file in every one of them,
 // or the Captain edits the repository it is not allowed to touch.
@@ -495,5 +495,106 @@ describe("commands main refused stay refused (#195)", () => {
 	test("a fixture of " + (refusedByMain as string[]).length, () => {
 		const allowed = (refusedByMain as string[]).filter(cmd => bashBlock(cmd) === undefined);
 		expect(allowed).toEqual([]);
+	});
+});
+
+// Remote access (#23): the command heads are the ones Vox Silence reads (wrappers, shells, substitutions), so the matcher adds no walker.
+describe("remote access matcher (#23)", () => {
+	const hosts = (cmd: string) => remoteTargets("bash", { command: cmd })?.targets;
+	test.each([
+		["ssh host", ["host"]], ["ssh -p 22 host", ["host"]], ["ssh -p22 User@Host.Example ls /", ["host.example"]], ['ssh "host" uptime', ["host"]], ["ssh 'u@h' x", ["h"]],
+		["ssh -i key -l bob host", ["host"]], ["ssh -J jump host", ["host", "jump"]], ["ssh -o ProxyJump=j h", ["h", "j"]], ["ssh -- host", ["host"]], ["ssh ssh://u@h:2222/p", ["h"]],
+		["scp ./a host:/b", ["host"]], ["scp host:/a ./b", ["host"]], ["scp -P 22 a u@h:/b", ["h"]], ["scp C:\\a hh:/b", ["hh"]], ["scp -r h1:/a h2:/b", ["h1", "h2"]], ["scp [::1]:/a x", ["::1"]],
+		["sftp host", ["host"]], ["sftp -b batch u@host", ["host"]], ["sftp sftp://h/x", ["h"]],
+		["rsync -a ./x host:/y", ["host"]], ["rsync -a rsync://h/mod ./x", ["h"]], ["rsync -a h::mod ./x", ["h"]], ["rsync -e 'ssh -p 22' ./a hh:/b", ["hh"]], ["rsync --exclude a:b ./x hh:/y", ["hh"]],
+		["ansible-playbook -i prod.ini site.yml", ["prod.ini"]], ["ansible-playbook --inventory=hosts site.yml", ["hosts"]], ["ansible all -i h1,h2 -m ping", ["h1", "h2"]], ["ansible-playbook site.yml", [""]], ["ansible all -m shell", [""]],
+		// behind the wrappers and shells the guard already unwraps
+		["env A=1 ssh h", ["h"]], ["A=1 B=2 ssh h", ["h"]], ["time ssh h", ["h"]], ["sudo -u x ssh h", ["h"]], ["timeout 5 ssh h", ["h"]], ["nohup ssh h &", ["h"]], ["cd x && ssh h", ["h"]], ["echo a; ssh h", ["h"]],
+		["true | ssh h", ["h"]], ["(ssh h)", ["h"]], ["echo $(ssh h)", ["h"]], ["echo `ssh h`", ["h"]], ["if x; then ssh h; fi", ["h"]], ["ls\nssh h", ["h"]],
+		["bash -c 'ssh h'", ["h"]], ['sh -c "cd x; ssh h"', ["h"]], ["bash -lc 'ssh h'", ["h"]], ["eval ssh h", ["h"]], ["cmd /c ssh h", ["h"]], ["bash -c \"bash -c 'ssh h'\"", ["h"]],
+		["bash <<X\nssh h\nX", ["h"]], ["ssh h <<EOF\nls\nEOF", ["h"]], ["ssh h 2>&1", ["h"]], ["ssh h >/dev/null", ["h"]], ["2>&1 ssh h", ["h"]], ["s\\sh h", ["h"]],
+		["/usr/bin/ssh h", ["h"]], ["C:\\Windows\\System32\\OpenSSH\\ssh.exe h", ["h"]], ["SSH.EXE h", ["h"]], ["ssh a; scp bb:/x .", ["a", "bb"]],
+		// wrappers that run a command: caught behind their options
+		["watch -n 5 ssh h", ["h"]], ["xargs -I{} ssh {}", ["{}"]], ["until ssh h; do sleep 1; done", ["h"]], ["exec ssh h", ["h"]], ["sshpass -p x ssh h", ["h"]], ["winpty ssh h", ["h"]], ["wsl ssh h", ["h"]], ["sudo sshpass -e ssh h", ["h"]], ["mosh u@h", ["h"]], ["ssh-copy-id -i k u@h", ["h"]],
+	])("%j reaches %j", (cmd, want) => expect(hosts(cmd)).toEqual(want));
+
+	test.each([
+		"ls", "ssh", "ssh -V", "echo ssh host", 'echo "ssh h"', "grep ssh file", "# ssh h", "cat ~/.ssh/config", "git log --oneline", "ls ssh://h", "echo scp a hh:/b",
+		"rsync -a ./x ./y", "rsync -a C:/a D:/b", "rsync --exclude a:b ./x ./y", "scp ./a ./b", "scp ./a:b ./c", "scp C:\\a D:\\b",
+		"ansible-playbook --check -i prod site.yml", "ansible-playbook -C site.yml", "ansible all --syntax-check", "ansible --version", "ansible-playbook --list-hosts -i x p.yml",
+		"bash -c 'echo ssh h'", "cat <<EOF\nssh h\nEOF", "sshd -t", "ssh-keygen -l -f k", "ssh-add -l",
+		// a word that only looks like the command, behind a wrapper (#23 penance)
+		"timeout 60 grep -rn ssh src", "time rg ssh extensions", "if grep -q ssh ~/.ssh/config; then echo y; fi", "git ls-files | xargs grep -l ssh docs", "{ echo ssh h; }", "nohup bun test ssh guard", "sudo apt install ssh rsync",
+		"while grep -q ansible log; do sleep 1; done", "doas grep ansible-playbook Makefile", "nice -n 5 grep -rn ssh docs", "sudo service ssh restart", "sudo apt install -y ssh curl", "xargs grep ssh README.md",
+	])("%j stays local", cmd => expect(hosts(cmd)).toBeUndefined());
+
+	test("an unnamed host says to name it on the command line", () => {
+		const why = remoteBlock({ applied: ["x"] }, "captain", "bash", { command: "ansible-playbook site.yml" })!;
+		expect(why).toContain("ansible-playbook without --check: an unnamed host");
+		expect(why).toContain("inventory with -i");
+		expect(remoteBlock({}, "sub", "bash", { command: "ssh $H" })).toContain("inventory with -i");
+		expect(remoteBlock({}, "sub", "bash", { command: "ssh h" })).not.toContain("inventory with -i");
+	});
+	test("path may be a list", () => expect(remoteTargets("read", { path: ["a.ts", "ssh://h/x"] })?.targets).toEqual(["h"]));
+	test("escapes that change nothing read once; one that does is still read", () => {
+		expect(remoteTargets("bash", { command: "ssh h" })?.targets).toEqual(["h"]);
+		expect(remoteTargets("bash", { command: "s\\sh h" })?.targets).toEqual(["h"]);
+	});
+	test("a refusal names every host it reaches", () => {
+		expect(remoteTargets("bash", { command: "ssh a; ansible-playbook -i b p.yml" })).toEqual({ via: "ssh, ansible-playbook without --check", targets: ["a", "b"] });
+	});
+
+	test.each([
+		["read", { path: "ssh://h/etc/hosts" }], ["read", { path: "ssh://u@h:22/etc/hosts:5-9" }], ["write", { path: "ssh://h/x", content: "c" }], ["edit", { input: "[ssh://h/x#1A2B]\nPUT 1.=1:\n+x" }],
+		["edit", { path: "ssh://h/x", old_string: "a", new_string: "b" }], ["grep", { path: "src;ssh://h/var/log", pattern: "x" }], ["find", { path: "ssh://h/srv", query: "x" }], ["glob", { path: "ssh://h/srv/**" }],
+	])("%s of %j reaches h", (tool, input) => expect(remoteTargets(tool, input)?.targets).toEqual(["h"]));
+
+	test.each([
+		["read", { path: "src/ssh.ts" }], ["read", { path: "ssh://" }], ["read", { path: "ssh:///" }], ["write", { path: "a.md", content: "ssh://h/x" }], ["grep", { path: "src", pattern: "ssh://h" }], ["task", { tasks: [{ task: "ssh://h" }] }], ["read", undefined], ["read", null],
+	])("%s of %j reaches nothing", (tool, input) => expect(remoteTargets(tool, input)).toBeUndefined());
+
+	test("bash with no string command reaches nothing", () => {
+		expect(remoteTargets("bash", { command: 123 })).toBeUndefined();
+		expect(remoteTargets("bash", undefined)).toBeUndefined();
+	});
+
+	const input = { command: "ssh Prod.Example uptime" };
+	test("an agent is refused unless the host is a declared target, case aside", () => {
+		expect(remoteBlock({}, "sub", "bash", input)).toContain("strategium action targets");
+		expect(remoteBlock({ targets: ["staging"] }, "sub", "bash", input)).toContain("prod.example");
+		expect(remoteBlock({ targets: ["prod.EXAMPLE"] }, "sub", "bash", input)).toBeUndefined();
+		expect(remoteBlock({ targets: ["u@prod.example:22"] }, "sub", "bash", input)).toBeUndefined();
+		// an Apply grant is the Captain's: it does not open the host to agents
+		expect(remoteBlock({ applied: ["prod.example"] }, "sub", "bash", input)).toContain("strategium action targets");
+	});
+	test("the Captain is refused until an Apply grant (or a declared target) names the host", () => {
+		expect(remoteBlock({}, "captain", "bash", input)).toContain("strategium action apply");
+		expect(remoteBlock({ applied: ["other"] }, "captain", "bash", input)).toContain("prod.example");
+		expect(remoteBlock({ applied: ["prod.example"] }, "captain", "bash", input)).toBeUndefined();
+		expect(remoteBlock({ targets: ["prod.example"] }, "captain", "bash", input)).toBeUndefined();
+	});
+	test("every host of a call needs its grant; an unreadable host is never granted", () => {
+		const both = { command: "scp aa:/x bb:/y" };
+		expect(remoteBlock({ targets: ["aa"] }, "sub", "bash", both)).toContain("bb");
+		expect(remoteBlock({ targets: ["aa", "bb"] }, "sub", "bash", both)).toBeUndefined();
+		expect(remoteBlock({ targets: ["", "x"] }, "sub", "bash", { command: "ansible-playbook p.yml" })).toContain("unnamed host");
+		expect(remoteBlock({ targets: "oops" as unknown as string[] }, "sub", "bash", input)).toBeTruthy();
+	});
+	test("a local call is never refused", () => {
+		expect(remoteBlock({}, "sub", "bash", { command: "bun test" })).toBeUndefined();
+		expect(remoteBlock({}, "captain", "read", { path: "src/a.ts" })).toBeUndefined();
+	});
+
+	test.each([
+		["ssh words", "ssh ".repeat(15000)], ["ssh options", "ssh -p ".repeat(8000)], ["scp operands", "scp a:b ".repeat(8000)], ["jumps", "ssh -J a ".repeat(8000)], ["wrappers", "env ".repeat(10000) + "ssh h"],
+		["nested shells", "bash -c ".repeat(6000) + "ssh h"], ["quotes", "'a' ".repeat(12000)], ["open quote", "ssh '" + "x ".repeat(20000)], ["separators", "ssh;".repeat(15000)], ["pipes", "ssh h | ".repeat(8000)],
+		["rsync options", "rsync -e ".repeat(8000)], ["ansible inventories", "ansible -i ".repeat(8000)], ["inventory list", "ansible -i " + "h,".repeat(20000)], ["heredoc openers", "<<x\n".repeat(12500)],
+		["heredoc bodies", "bash <<E\n" + "ssh h\n".repeat(20000)], ["substitutions", "$(".repeat(20000)], ["backticks", "`ssh h`".repeat(8000)], ["evals", "eval ".repeat(12000)], ["escapes", "\\a".repeat(20000)],
+		["ssh paths", "ssh://".repeat(15000)], ["continuations", "ssh \\\n".repeat(15000)], ["many commands", "ssh h\n".repeat(20000)],
+	])("scans hostile %s in under 100 ms", (_n, cmd) => {
+		const t0 = performance.now();
+		remoteTargets("bash", { command: cmd });
+		remoteTargets("read", { path: cmd });
+		expect(performance.now() - t0).toBeLessThan(100);
 	});
 });
