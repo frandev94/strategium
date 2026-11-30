@@ -519,6 +519,16 @@ describe("remote access matcher (#23)", () => {
 	])("%j reaches %j", (cmd, want) => expect(hosts(cmd)).toEqual(want));
 
 	test.each([
+		["sudo -u x ssh h", ["h"]], ["sudo -E ssh h", ["h"]], ["xargs -I{} ssh {}", ["{}"]], ["xargs -0 -n 1 ssh h", ["h"]], ["timeout -s KILL 5 ssh h", ["h"]], ["nice -n 5 ssh h", ["h"]],
+		["time -p ssh h", ["h"]], ["stdbuf -oL ssh h", ["h"]], ["env A=1 ssh h", ["h"]], ["exec -a nm ssh h", ["h"]], ["watch -n 5 ssh h", ["h"]],
+		["sudo -iu x ssh h", ["h"]], ["sudo -Eu x ssh h", ["h"]], ["sudo -Hu deploy scp f hh:/x", ["hh"]], ["xargs -0I {} ssh {}", ["{}"]], ["xargs -0a f ssh h", ["h"]], ["xargs -rd x ssh h", ["h"]], ["timeout 5 sudo -nu root ssh h", ["h"]],
+		["sudo --user x ssh h", ["h"]], ["sudo --group g ssh h", ["h"]], ["sudo --chdir /x ssh h", ["h"]], ["timeout --signal KILL 5 ssh h", ["h"]], ["xargs --arg-file f ssh h", ["h"]], ["xargs --delimiter x ssh h", ["h"]], ["xargs --process-slot-var V ssh h", ["h"]],
+		["env --unset X ssh h", ["h"]], ["env --chdir /x ssh h", ["h"]], ["time --output f ssh h", ["h"]], ["time --output o --format %e ssh h", ["h"]], ["stdbuf --output L ssh h", ["h"]],
+		["stdbuf -o L ssh h", ["h"]], ["stdbuf -o L timeout 5 ssh h", ["h"]], ["sudo -R /srv ssh h", ["h"]], ["sudo -c cls ssh h", ["h"]], ["env -P /bin ssh h", ["h"]], ["doas -a style ssh h", ["h"]],
+		["env -a nm ssh h", ["h"]], ["env -ia nm ssh h", ["h"]], ["env -a nm bash -c 'ssh h'", ["h"]], ["xargs -J % ssh % h", ["%"]], ["env -L u ssh h", ["h"]], ["env -U u ssh h", ["h"]], ["xargs -I {} ssh {}", ["{}"]],
+	])("%j still reaches %j (#236)", (cmd, want) => expect(hosts(cmd)).toEqual(want));
+
+	test.each([
 		"ls", "ssh", "ssh -V", "echo ssh host", 'echo "ssh h"', "grep ssh file", "# ssh h", "cat ~/.ssh/config", "git log --oneline", "ls ssh://h", "echo scp a hh:/b",
 		"rsync -a ./x ./y", "rsync -a C:/a D:/b", "rsync --exclude a:b ./x ./y", "scp ./a ./b", "scp ./a:b ./c", "scp C:\\a D:\\b",
 		"ansible-playbook --check -i prod site.yml", "ansible-playbook -C site.yml", "ansible all --syntax-check", "ansible --version", "ansible-playbook --list-hosts -i x p.yml",
@@ -526,6 +536,9 @@ describe("remote access matcher (#23)", () => {
 		// a word that only looks like the command, behind a wrapper (#23 penance)
 		"timeout 60 grep -rn ssh src", "time rg ssh extensions", "if grep -q ssh ~/.ssh/config; then echo y; fi", "git ls-files | xargs grep -l ssh docs", "{ echo ssh h; }", "nohup bun test ssh guard", "sudo apt install ssh rsync",
 		"while grep -q ansible log; do sleep 1; done", "doas grep ansible-playbook Makefile", "nice -n 5 grep -rn ssh docs", "sudo service ssh restart", "sudo apt install -y ssh curl", "xargs grep ssh README.md",
+		// a valueless wrapper option does not swallow the command (#236)
+		"xargs -0 grep -l ssh docs", "xargs -r grep ssh docs", "sudo -E grep ssh /etc/x", "time -p grep ssh x", "stdbuf -oL grep ssh log", "nice -10 grep ssh docs", "command -v ssh scp",
+		"watch -d grep ssh log", "command -V ssh", "type ssh", "which ssh", "whereis ssh", "hash ssh", "sudo -E which ssh", "sudo -E type ssh", "xargs -l grep ssh x", "xargs -i grep ssh docs",
 	])("%j stays local", cmd => expect(hosts(cmd)).toBeUndefined());
 
 	test("an unnamed host says to name it on the command line", () => {
