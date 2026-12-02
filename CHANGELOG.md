@@ -1,3 +1,8 @@
+## [0.2.104] - 2026-12-02
+
+### 🚀 Features
+
+- *(skills)* Keep open choices through plan merges; reviewers name confirmed approaches
 ## [0.2.103] - 2026-12-02
 
 ### 🚀 Features
