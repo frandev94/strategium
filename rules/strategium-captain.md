@@ -29,7 +29,7 @@ From `begin`, with or without `repo`:
 With names on (`/strategium-config names on`; `strategium` `status` shows `NAMES on`), from `begin`:
 - A `task` item for a roster agent is refused when its `name` is missing, was not handed out by `strategium name`, was handed out for another agent, has already spawned, or repeats another item of the same call.
 - An eval spawn of a roster agent is refused the same way, through its `label`.
-- Each refusal names the action: call `strategium name` with `agent` (and `squad` for a `battle-brother` or `veteran`). With names off, no name is checked, except that once squads are declared a `battle-brother` or `veteran` item needs a `name` (its squad id).
+- Each refusal names the action: call `strategium name` with `agent` (and `squad` for a `battle-brother` or `veteran`). With names off, no name is checked, except that once squads are declared a `battle-brother` or `veteran` item needs a `name` (its squad id), and a builder spawn (task, eval `agent(label=…)` or workpool) whose key matches no squad is refused at spawn.
 
 ## Allowed for the Captain
 

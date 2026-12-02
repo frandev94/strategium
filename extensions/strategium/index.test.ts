@@ -2324,7 +2324,7 @@ describe("the run follows an approved plan", () => {
 		expect(await s.call({ action: "slices", slices })).toContain("SQUADS S1");
 		await approve(s, sm, ctx);
 		expect(movedRun(s.dir).slices).toEqual(slices);
-		expect(((await s.handlers.before_subagent_spawn[0]({ agent: "battle-brother" }, ctx)) as { block?: true } | undefined)?.block).toBeUndefined();
+		expect(((await s.handlers.before_subagent_spawn[0]({ agent: "battle-brother", spawnKey: "S1" }, ctx)) as { block?: true } | undefined)?.block).toBeUndefined();
 	});
 
 	test("booking and the archmagos mark recorded in plan mode survive the switch", async () => {
@@ -3065,7 +3065,7 @@ describe("tools, begin and end", () => {
 			expect(s.handlers.tool_call[0]({ toolName: "task", input: brothers(2) }, s.ctx)).toBeUndefined();
 			await s.call({ action: "begin", key: "K-1" });
 			expect(await s.call({ action: "status" })).toContain(`repo=${s.dir}`);
-			expect((s.handlers.before_subagent_spawn[0]({ agent: "battle-brother" }, s.ctx) as { block?: true } | undefined)?.block).toBeUndefined();
+			expect((s.handlers.before_subagent_spawn[0]({ agent: "battle-brother", spawnKey: "S1" }, s.ctx) as { block?: true } | undefined)?.block).toBeUndefined();
 			// launched survived: a single battle-brother is no longer refused.
 			expect(s.handlers.tool_call[0]({ toolName: "task", input: brothers(1) }, s.ctx)).toBeUndefined();
 			await s.call({ action: "end" });
@@ -3295,6 +3295,57 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 				const declared = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
 				expect(declared.tool("task", { tasks: [{ agent: "scout", task: "x" }] })).toBeUndefined();
 			});
+
+			describe("a spawn that matches no squad (#268)", () => {
+				const noSquad = (agent: string, key: string) =>
+					`Strategium: this ${agent} (${key}) matches no declared squad: name it after the squad id (task name, eval label or workpool name), or with names on use strategium action name with its squad.`;
+				const one = [{ id: "S1", parallel: false, files: ["a.ts"] }];
+				const builds = (dir: string) => JSON.parse(readFileSync(join(dir, "runs", "sess-0001.json"), "utf8")).builds;
+				const spawn = (r: { s: { handlers: Record<string, ((e: unknown, c: unknown) => unknown)[]>; ctx: unknown } }, e: unknown) =>
+					r.s.handlers.before_subagent_spawn[0](e, r.s.ctx) as { block?: boolean; reason?: string; model?: string } | undefined;
+
+				test("an eval spawn keyed by a generated label is blocked and counts nothing", async () => {
+					const r = await run(one);
+					expect(spawn(r, { agent: "battle-brother", invocationKind: "eval", spawnKey: "QuickFox" })?.reason).toBe(noSquad("battle-brother", "QuickFox"));
+					expect(builds(r.s.dir)).toBeUndefined();
+				});
+
+				test("a workpool key is blocked", async () => {
+					const r = await run(one);
+					expect(spawn(r, { agent: "battle-brother", spawnKey: "battle-brother-pool-0" })?.reason).toBe(noSquad("battle-brother", "battle-brother-pool-0"));
+				});
+
+				test("the squad id passes with its tier and counts; omp's -N suffix on a reused name still matches", async () => {
+					const r = await run([{ id: "S1", parallel: false, files: ["a.ts"], tier: "heavy" }]);
+					expect(spawn(r, { agent: "battle-brother", spawnKey: "S1" })?.model).toBe("@task:high");
+					expect(builds(r.s.dir)).toEqual({ S1: 1 });
+					expect(spawn(r, { agent: "battle-brother", spawnKey: "S1-2" })?.block).toBeUndefined();
+					expect(builds(r.s.dir)).toEqual({ S1: 2 });
+				});
+
+				test("a veteran keyed by a stopped squad passes; one keyed by nothing is blocked", async () => {
+					const r = await run(one);
+					const runFile = join(r.s.dir, "runs", "sess-0001.json");
+					writeFileSync(runFile, JSON.stringify({ ...JSON.parse(readFileSync(runFile, "utf8")), slices: [{ id: "S2", parallel: false, files: ["b.ts"] }], stopped: one }));
+					expect(spawn(r, { agent: "veteran", spawnKey: "S1" })?.block).toBeUndefined();
+					expect(spawn(r, { agent: "veteran", spawnKey: "Nobody" })?.reason).toBe(noSquad("veteran", "Nobody"));
+				});
+
+				test("only stopped squads left (slices []): an unmatched builder is blocked, a stopped squad's veteran passes", async () => {
+					const r = await run(one);
+					const runFile = join(r.s.dir, "runs", "sess-0001.json");
+					writeFileSync(runFile, JSON.stringify({ ...JSON.parse(readFileSync(runFile, "utf8")), slices: [], stopped: [{ id: "S3", parallel: false, files: ["c.ts"] }] }));
+					expect(spawn(r, { agent: "battle-brother", spawnKey: "Nobody" })?.reason).toBe(noSquad("battle-brother", "Nobody"));
+					expect(spawn(r, { agent: "veteran", spawnKey: "S3" })?.block).toBeUndefined();
+				});
+
+				test("no squads declared: an unmatched key is not blocked by this rule; a non-builder never is", async () => {
+					const none = await run();
+					expect(spawn(none, { agent: "veteran", spawnKey: "QuickFox" })?.block).toBeUndefined();
+					const declared = await run(one);
+					expect(spawn(declared, { agent: "scout", spawnKey: "QuickFox" })?.block).toBeUndefined();
+				});
+			});
 		});
 	});
 
@@ -3389,9 +3440,9 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 	});
 
 	test("the whole roster passes, anything else is refused with the roster in the reason", async () => {
-		const { spawn } = await run(disjoint);
+		const { s, spawn } = await run(disjoint);
 		// The archmagos has its own guards (setting, mark, librarians, budget): see "the archmagos guard".
-		for (const name of ROSTER.filter(n => n !== "archmagos")) expect(spawn(name)?.block).toBeUndefined();
+		for (const name of ROSTER.filter(n => n !== "archmagos")) expect((s.handlers.before_subagent_spawn[0]({ agent: name, spawnKey: "S1" }, s.ctx) as Verdict)?.block).toBeUndefined();
 		expect(spawn("code-reviewer")).toEqual({
 			block: true,
 			reason: `Strategium: during a run only these agents may be spawned: ${ROSTER.join(", ")}.`,
@@ -9322,7 +9373,7 @@ describe("cost tiers", () => {
 		expect(s.handlers.tool_call[0]({ toolName: "task", input: { tasks: [brotherItem("X", "S1")] } }, s.ctx)).toBeUndefined();
 		const input = { tasks: [{ agent: "battle-brother", name: "X", isolated: true, task: "Fix the docs." }] };
 		expect(s.handlers.tool_call[0]({ toolName: "task", input }, s.ctx)).toBeUndefined();
-		expect(spawn(s, "battle-brother", "X")?.model).toBe(DEFAULT.standard);
+		expect(spawn(s, "battle-brother", "X")?.reason).toContain("matches no declared squad");
 	});
 
 	test("a reused name that folds onto another squad's id still gets its own squad's ladder", async () => {
@@ -9343,15 +9394,16 @@ describe("cost tiers", () => {
 		await s.call({ action: "slices", slices: [{ id: "S1", parallel: false, files: ["a.ts"], tier: "light" }] });
 		const input = { tasks: [{ agent: "battle-brother", name: "X", isolated: true, task: "Fix the docs." }] };
 		expect(s.handlers.tool_call[0]({ toolName: "task", input }, s.ctx)).toBeUndefined();
-		expect(spawn(s, "battle-brother", "X")?.model).toBe(DEFAULT.standard);
+		expect(spawn(s, "battle-brother", "X")?.reason).toContain("matches no declared squad");
 		expect(spawn(s, "battle-brother", "S1")?.model).toBe(DEFAULT.light);
 	});
 
-	test("a battle-brother matching no squad, or with no spawnKey, runs on standard", async () => {
+	test("a battle-brother matching no squad, or with no spawnKey, is blocked; with no squads declared it runs on standard", async () => {
 		const s = await begin();
-		expect(spawn(s, "battle-brother", "Mystery")?.model).toBe(DEFAULT.standard);
-		expect(spawn(s, "battle-brother")?.model).toBe(DEFAULT.standard);
-		expect(spawn(s, "battle-brother", "S9-2")?.model).toBe(DEFAULT.standard);
+		for (const key of ["Mystery", undefined, "S9-2"]) expect(spawn(s, "battle-brother", key)?.reason).toContain("matches no declared squad");
+		const bare = setup();
+		await bare.call({ action: "begin", key: "K-1" });
+		expect(spawn(bare, "battle-brother", "Mystery")?.model).toBe(DEFAULT.standard);
 	});
 
 	test("redraft resets the ladder", async () => {
@@ -10108,12 +10160,12 @@ describe("agent names (#133)", () => {
 			expect(saved(s).names?.find(e => e.name === brother)?.spawned).toBeUndefined();
 		});
 
-		test("a builder whose squad is no longer declared is still marked spawned", async () => {
+		test("a builder whose squad is no longer declared is blocked and not marked spawned", async () => {
 			const s = await open();
 			const name = await nameOf(s, { agent: "battle-brother", squad: "S1" });
 			await s.call({ action: "slices", slices: [{ id: "S2", parallel: true, files: ["b.ts"] }] });
-			expect(spawn(s, "battle-brother", name)?.block).toBeUndefined();
-			expect(saved(s).names?.find(e => e.name === name)?.spawned).toBe(true);
+			expect(spawn(s, "battle-brother", name)?.reason).toContain("matches no declared squad");
+			expect(saved(s).names?.find(e => e.name === name)?.spawned).toBeUndefined();
 		});
 
 		test("slices lists the new Brother of a squad after a redraft", async () => {
