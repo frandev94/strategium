@@ -1,3 +1,8 @@
+## [0.2.100] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(guard)* Block a builder spawn that matches no squad
 ## [0.2.99] - 2026-11-30
 
 ### 🐛 Bug Fixes
