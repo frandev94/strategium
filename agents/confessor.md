@@ -14,4 +14,4 @@ Output:
 1. A Merge bar table: item | PASS/FAIL | evidence (file:line or command + output). A PASS without concrete evidence is a FAIL: reviewers tend to accept work that looks like their own, so the evidence is what counts, not your impression.
 2. Findings: BLOCKING (CB1, CB2…) / NON-BLOCKING (CN1, CN2…), each with its ID, file:line, what breaks and the smallest fix. The C keeps your IDs apart from the inquisitor's B1/N1.
 3. Over-engineering seen (code-simplification), non-blocking unless it breaks a Merge bar item.
-Retrial: when the task gives finding IDs and a fix range, re-check only those IDs on that range and answer each one FIXED, OPEN or REGRESSION with evidence. Report nothing else except a regression on the fixed lines.
+Retrial: when the task gives finding IDs and a fix range, re-check only those IDs on that range and answer each one FIXED, OPEN or REGRESSION with evidence. Report nothing else except a regression on the fixed lines. Also check the `Same cause` rows of your own IDs: FIXED, REPORTED or OPEN.
