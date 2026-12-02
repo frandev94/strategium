@@ -1,3 +1,12 @@
+## [0.2.103] - 2026-12-02
+
+### 🚀 Features
+
+- *(skills)* Same-cause sweep, checked lessons, what worked, checks
+
+### 📚 Documentation
+
+- *(skills)* Keep earlier evidence on a worked re-rate; one owner per same-cause row
 ## [0.2.102] - 2026-12-02
 
 ### 🚀 Features
