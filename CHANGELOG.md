@@ -1,3 +1,8 @@
+## [0.2.105] - 2026-12-02
+
+### 📚 Documentation
+
+- *(skills)* Retrials report confirmed approaches; name the builder and the source
 ## [0.2.104] - 2026-12-02
 
 ### 🚀 Features
