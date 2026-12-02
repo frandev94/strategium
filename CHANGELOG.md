@@ -1,3 +1,13 @@
+## [0.2.102] - 2026-12-02
+
+### 🚀 Features
+
+- *(skills)* Surface the choices builders settle on their own
+
+### 📚 Documentation
+
+- *(skills)* Settle the decisions loop: inquisitor only, accepted ones kept, R<n> not reproduced
+- *(skills)* Record every MR-seal decision with the user's answer
 ## [0.2.101] - 2026-12-02
 
 ### 🐛 Bug Fixes
