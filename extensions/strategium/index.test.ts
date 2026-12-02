@@ -3296,6 +3296,31 @@ describe("the Captain's hooks never throw and keep their wording", () => {
 				expect(declared.tool("task", { tasks: [{ agent: "scout", task: "x" }] })).toBeUndefined();
 			});
 
+			test("only a stopped squad declared: an unnamed battle-brother is still refused", async () => {
+				const r = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
+				const runFile = join(r.s.dir, "runs", "sess-0001.json");
+				writeFileSync(runFile, JSON.stringify({ ...JSON.parse(readFileSync(runFile, "utf8")), slices: [], stopped: [{ id: "S1", parallel: false, files: ["a.ts"] }] }));
+				expect(r.tool("task", { tasks: [{ agent: "battle-brother", task: "x" }] })?.reason).toContain(NAME_REASON);
+			});
+
+			test("a builder item that matches no squad does not mark the wave launched", async () => {
+				const r = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
+				expect(r.tool("task", { tasks: [{ agent: "battle-brother", name: "Foo", task: "x" }] })).toBeUndefined();
+				expect(JSON.parse(readFileSync(join(r.s.dir, "runs", "sess-0001.json"), "utf8")).launched).toBeUndefined();
+			});
+
+			test("a builder named with omp's -N suffix on a reused name marks the wave launched (N1)", async () => {
+				const r = await run([{ id: "S1", parallel: false, files: ["a.ts"] }]);
+				expect(r.tool("task", { tasks: [{ agent: "battle-brother", name: "S1-2", task: "x" }] })).toBeUndefined();
+				expect(JSON.parse(readFileSync(join(r.s.dir, "runs", "sess-0001.json"), "utf8")).launched).toBe(true);
+			});
+
+			test("a call with only a veteran named S1 does not launch the wave: a later lone S1 is still refused (N2)", async () => {
+				const { tool } = await run(disjoint);
+				expect(tool("task", { tasks: [{ agent: "veteran", name: "S1", task: "x" }] })).toBeUndefined();
+				expect(tool("task", build("S1"))?.reason).toContain("launch every parallel squad (S1, S2) in one task call");
+			});
+
 			describe("a spawn that matches no squad (#268)", () => {
 				const noSquad = (agent: string, key: string) =>
 					`Strategium: this ${agent} (${key}) matches no declared squad: name it after the squad id (task name, eval label or workpool name), or with names on use strategium action name with its squad.`;
