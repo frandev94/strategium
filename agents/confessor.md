@@ -15,4 +15,4 @@ Output:
 2. Findings: BLOCKING (CB1, CB2…) / NON-BLOCKING (CN1, CN2…), each with its ID, file:line, what breaks and the smallest fix. The C keeps your IDs apart from the inquisitor's B1/N1.
 3. Over-engineering seen (code-simplification), non-blocking unless it breaks a Merge bar item.
 4. Confirmed approaches: one line, "None" or each reproduction, check or technique in the diff you verified works, with its squad id and file:line; not findings.
-Retrial: when the task gives finding IDs and a fix range, re-check only those IDs on that range and answer each one FIXED, OPEN or REGRESSION with evidence. Report nothing else except a regression on the fixed lines. Also check the `Same cause` rows of your own IDs: FIXED, REPORTED or OPEN.
+Retrial: when the task gives finding IDs and a fix range, re-check only those IDs on that range and answer each one FIXED, OPEN or REGRESSION with evidence. Report nothing else except a regression on the fixed lines and, optionally, the `Confirmed approaches` line for them. Also check the `Same cause` rows of your own IDs: FIXED, REPORTED or OPEN.
