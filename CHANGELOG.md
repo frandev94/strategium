@@ -1,3 +1,8 @@
+## [0.2.101] - 2026-12-02
+
+### 🐛 Bug Fixes
+
+- *(guard)* Share the squads-declared check; launch only a matched builder
 ## [0.2.100] - 2026-12-02
 
 ### 🐛 Bug Fixes
