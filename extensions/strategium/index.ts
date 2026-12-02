@@ -4268,10 +4268,15 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			return;
 		}
 		if (agent === "battle-brother" && run.repo && !run.slices) return { block: true, reason: SLICES_REASON };
+		// A builder that matches no squad spawns uncounted and at the default tier; task items are refused earlier, eval labels and workpool keys only here (#268).
+		const builder = agent === "battle-brother" || agent === "veteran";
+		const squadId = builder ? squadOf(run, key, briefNames)?.id : undefined;
+		if (builder && (run.slices?.length ?? 0) + (run.stopped?.length ?? 0) > 0 && !squadId)
+			return { block: true, reason: `Strategium: this ${agent} (${key || "no key"}) matches no declared squad: name it after the squad id (task name, eval label or workpool name), or with names on use strategium action name with its squad.` };
 		// The tier sets the child's model and its effort (the selector's :level). Reviewers and the rest keep their own.
 		const spawned = markSpawned(run, key, agent);
 		let tier: Tier | undefined;
-		const squad = agent === "veteran" || agent === "battle-brother" ? squadOf(spawned, key, briefNames)?.id : undefined;
+		const squad = squadId;
 		// A new builder reopens its squad: the outcome of the one before no longer stands.
 		const reopened = squad && naming.on && run.ended && Object.hasOwn(run.ended, squad) ? setEnded(spawned, squad) : spawned;
 		// The veteran takes the place of the next penance, so a tier stated for it is spent.
@@ -4454,7 +4459,7 @@ export default function (pi: ExtensionAPI, deps: { spawn?: Spawn; completeSimple
 			const n = items.filter(item => agentName(String(item.agent ?? "task")) === "battle-brother").length;
 			if (n > 0 && !run.slices) return { block: true, reason: SLICES_REASON };
 			// omp keys an unnamed item's spawn by a name it generates, which squadOf and tierFor cannot match (#262).
-			if (run.slices?.length && items.some(item => isBuilderRole(agentName(String(item.agent ?? "task"))) && !(typeof item.name === "string" && item.name.trim())))
+			if ((run.slices?.length ?? 0) + (run.stopped?.length ?? 0) > 0 && items.some(item => isBuilderRole(agentName(String(item.agent ?? "task"))) && !(typeof item.name === "string" && item.name.trim())))
 				return { block: true, reason: "Strategium: give this battle-brother a name (the squad id) so its spawn is counted." };
 			// No builder may start on files an agent is already changing: one still running, or another in this call.
 			// A running squad is compared with its files as last declared.
