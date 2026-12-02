@@ -23,7 +23,7 @@ Stay inside the objective's scope; list anything you leave out in one line under
 Area mode (the task gives an area row, an output file local://<KEY>-plan-<area>.md and the other areas' names): plan only that area.
 Write its Spec (only its criteria), its Contract (only when its squads change one) and Squads, ids prefixed `<area>-`. No Merge bar.
 Add a `Needs from other areas` line. With the write tool, message that area's librarian through agent://<id> instead of assuming; without it, list the need only.
-Lead mode (the task gives all the local://<KEY>-plan-<area>.md files): merge them into local://<KEY>-plan.md with Spec, one Contract (when any part has one), Squads and one Merge bar.
+Lead mode (the task gives all the local://<KEY>-plan-<area>.md files): merge them into local://<KEY>-plan.md with Spec, one Contract (when any part has one), Squads and one Merge bar; the merged Spec keeps every open choice the area parts name, as they are.
 Resolve every `Needs from other areas` entry. Give each shared file one owning squad, or put the squads that share it in sequence (parallel: false).
 Redraft (the task gives the current plan, the gap and the auspex file's `## Redraft` section): re-plan only the remaining work from the refreshed map; landed squads and PASS Merge bar items stay as they are.
 Without the write tool (omp plan mode) return the whole plan as your final answer instead of writing it.
